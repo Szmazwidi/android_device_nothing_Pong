@@ -189,13 +189,19 @@ void ChargeStatusListener::limitCharge() {
                 ALOGW("Charging limit is unavailable on this kernel");
                 return;
             }
-            if (result == 0) {
 #ifdef NT_CHG_REPORT_AVAILABILITY
-                int applied;
-                if (!verified && read_int(kScenarioFcc, &applied) && applied == current) {
+            int applied;
+            const bool matches = result == 0 && read_int(kScenarioFcc, &applied) &&
+                                 applied == current;
+            if (matches) {
+                if (!verified)
                     verified = android::base::SetProperty(kAvailableProperty, "true");
-                }
+            } else {
+                android::base::SetProperty(kAvailableProperty, "false");
+                verified = false;
+            }
 #endif
+            if (result == 0) {
                 ALOGD("Temperature: %d mC, charging cap: %d mA, limiter enabled: %d", temperature,
                       current, enabled);
             }
