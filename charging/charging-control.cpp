@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <log/log.h>
+#include <optional>
 #include <time.h>
 #include <unistd.h>
 
@@ -132,7 +133,14 @@ void ChargeStatusListener::limitCharge() {
     charging::TemperaturePolicy policy;
 #ifdef NT_CHG_REPORT_AVAILABILITY
     bool verified = false;
-    android::base::SetProperty(kAvailableProperty, "false");
+    std::optional<bool> reportedAvailability;
+    const auto reportAvailability = [&](bool available) {
+        if (reportedAvailability != available &&
+            android::base::SetProperty(kAvailableProperty, available ? "true" : "false")) {
+            reportedAvailability = available;
+        }
+    };
+    reportAvailability(false);
 #endif
     while (true) {
         HealthInfo info;
@@ -184,22 +192,14 @@ void ChargeStatusListener::limitCharge() {
             const int result = write_value(kScenarioFcc, current);
             if (result == -EOPNOTSUPP) {
 #ifdef NT_CHG_REPORT_AVAILABILITY
-                android::base::SetProperty(kAvailableProperty, "false");
+                reportAvailability(false);
 #endif
                 ALOGW("Charging limit is unavailable on this kernel");
                 return;
             }
 #ifdef NT_CHG_REPORT_AVAILABILITY
             int applied;
-            const bool matches = result == 0 && read_int(kScenarioFcc, &applied) &&
-                                 applied == current;
-            if (matches) {
-                if (!verified)
-                    verified = android::base::SetProperty(kAvailableProperty, "true");
-            } else {
-                android::base::SetProperty(kAvailableProperty, "false");
-                verified = false;
-            }
+            verified = result == 0 && read_int(kScenarioFcc, &applied) && applied == current;
 #endif
             if (result == 0) {
                 ALOGD("Temperature: %d mC, charging cap: %d mA, limiter enabled: %d", temperature,
@@ -207,6 +207,9 @@ void ChargeStatusListener::limitCharge() {
             }
         }
 
+#ifdef NT_CHG_REPORT_AVAILABILITY
+        reportAvailability(verified);
+#endif
         std::unique_lock<std::mutex> lock(mMutex);
         mWake.wait_for(lock, kPollInterval);
         if (mStop)
