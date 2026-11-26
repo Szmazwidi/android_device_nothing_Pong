@@ -1,0 +1,421 @@
+From 7044b087d3375759999f6e02edf9e9cb5b0f19ac Mon Sep 17 00:00:00 2001
+From: OpenAI Codex <codex@openai.com>
+Date: Mon, 23 Nov 2026 19:17:25 +0100
+Subject: [PATCH 1/2] Pong: Bound Glyph animation waits and fix observer
+ teardown
+
+Offline V1 parity and V3 follow-up for animation, battery and PowerShare state.
+
+Imported-from: PONG618-all-offline-batches-v11.tar.gz
+Archive-SHA256: d18e66d1baf91f6d4402db9c7e9d6386e488f09e60f5666f3d18d68e4ed1e446
+Archived-delta: glyph-app-against-current.patch
+---
+ .../aospa/glyph/Manager/AnimationManager.java | 79 +++++++++++-----
+ src/co/aospa/glyph/Manager/StatusManager.java | 18 ++--
+ .../glyph/Services/PowershareService.java     | 89 ++++++++++---------
+ 3 files changed, 115 insertions(+), 71 deletions(-)
+
+diff --git a/src/co/aospa/glyph/Manager/AnimationManager.java b/src/co/aospa/glyph/Manager/AnimationManager.java
+index 89a7d61410c4b4f15b841ac1005bbbc9cc190f48..8312d9d7a276e3ee0c536c2bbebea7fa72d8e093 100644
+--- a/src/co/aospa/glyph/Manager/AnimationManager.java
++++ b/src/co/aospa/glyph/Manager/AnimationManager.java
+@@ -65,7 +65,11 @@ public final class AnimationManager {
+ 
+     private static Future<?> submit(Runnable runnable) {
+         ExecutorService executorService = Executors.newSingleThreadExecutor();
+-        return executorService.submit(runnable);
++        try {
++            return executorService.submit(runnable);
++        } finally {
++            executorService.shutdown();
++        }
+     }
+ 
+     private static boolean check(String name, boolean wait) {
+@@ -82,12 +86,19 @@ public final class AnimationManager {
+         }
+ 
+         if (StatusManager.isAnimationActive()) {
+-            long start = System.currentTimeMillis();
++            long start = System.nanoTime();
+             if (wait) {
+                 if (DEBUG) Log.d(TAG, "There is already an animation playing, wait | name: " + name);
+                 while (StatusManager.isAnimationActive()) {
+-                    if (System.currentTimeMillis() - start >= 2500) return false;
++                    if (System.nanoTime() - start >= 2_500_000_000L) return false;
++                    try {
++                        Thread.sleep(10);
++                    } catch (InterruptedException e) {
++                        Thread.currentThread().interrupt();
++                        return false;
++                    }
+                 }
++                if (StatusManager.isAllLedActive() || StatusManager.isCallLedActive()) return false;
+             } else {
+                 if (DEBUG) Log.d(TAG, "There is already an animation playing, exiting | name: " + name);
+                 return false;
+@@ -195,6 +206,10 @@ public final class AnimationManager {
+     }
+ 
+     public static void playCharging(int batteryLevel, boolean wait) {
++        if (batteryLevel < 0 || batteryLevel > 100) {
++            Log.w(TAG, "Invalid battery level for charging animation: " + batteryLevel);
++            return;
++        }
+         if (!check("charging", wait))
+             return;
+ 
+@@ -274,6 +289,13 @@ public final class AnimationManager {
+     }
+ 
+     public static void playVolume(Context context, int volumeLevel, boolean wait) {
++        if (volumeLevel < 0 || volumeLevel > 100) return;
++        int[] volumeArray = StatusManager.getVolumeArray();
++        if (volumeArray == null || volumeArray.length == 0) {
++            if (DEBUG) Log.d(TAG, "Volume array is missing or empty, cannot play animation");
++            return;
++        }
++
+         if (!check("volume", wait))
+             return;
+ 
+@@ -282,14 +304,8 @@ public final class AnimationManager {
+         StatusManager.setAnimationActive(true);
+         StatusManager.setVolumeAnimationActive(true);
+ 
+-        int[] volumeArray = StatusManager.getVolumeArray();
+-        if (volumeArray == null) {
+-            if (DEBUG) Log.d(TAG, "Volume array is null, cannot play animation");
+-            return;
+-        }
+-
+         int amount = (int) Math.round((volumeLevel / 100D) * volumeArray.length);
+-        int last = StatusManager.getVolumeLedLast();
++        int last = Math.max(0, Math.min(volumeArray.length - 1, StatusManager.getVolumeLedLast()));
+         int next = amount - 1;
+ 
+         try {
+@@ -329,7 +345,7 @@ public final class AnimationManager {
+         int[] emptyArray = new int[ResourceUtils.getInteger("glyph_settings_volume_levels_num")];
+         int[] volumeArray = StatusManager.getVolumeArray();
+ 
+-        if (Arrays.equals(emptyArray, volumeArray)) {
++        if (volumeArray == null || volumeArray.length == 0 || Arrays.equals(emptyArray, volumeArray)) {
+             StatusManager.setVolumeAnimationActive(false);
+             return;
+         }
+@@ -372,10 +388,11 @@ public final class AnimationManager {
+ 
+         StatusManager.setCallLedActive(true);
+ 
+-        while (StatusManager.isCallLedEnabled()) {
++        while (StatusManager.isCallLedEnabled() && !Thread.currentThread().isInterrupted()) {
+             try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                     ResourceUtils.getCallAnimation(name)))) {
+                 Iterator<String> it = AnimationUtils.iterateCsvLines(reader, reversed);
++                if (!it.hasNext()) throw new IllegalStateException("Empty call animation");
+                 while (it.hasNext()) {
+                     if (checkInterruption("call")) throw new InterruptedException();
+                     String[] pattern = it.next().split(",");
+@@ -389,10 +406,25 @@ public final class AnimationManager {
+                 }
+             } catch (Exception e) {
+                 if (DEBUG) Log.d(TAG, "Exception while playing animation | name: " + name + " | exception: " + e);
++                // Avoid spinning if the animation resource is missing or cannot be read.
++                if (StatusManager.isCallLedEnabled() && !StatusManager.isAllLedActive()) {
++                    try {
++                        Thread.sleep(50);
++                    } catch (InterruptedException interrupted) {
++                        Thread.currentThread().interrupt();
++                    }
++                }
+             } finally {
+                 if (StatusManager.isAllLedActive()) {
+                     if (DEBUG) Log.d(TAG, "All LED active, pause playing animation | name: " + name);
+-                    while (StatusManager.isAllLedActive()) {}
++                    while (StatusManager.isAllLedActive() && StatusManager.isCallLedEnabled()) {
++                        try {
++                            Thread.sleep(20);
++                        } catch (InterruptedException e) {
++                            Thread.currentThread().interrupt();
++                            break;
++                        }
++                    }
+                 }
+             }
+         }
+@@ -467,6 +499,7 @@ public final class AnimationManager {
+     }
+ 
+     public static void playMusic(int[] bandBrightness) {
++        if (bandBrightness == null || bandBrightness.length < 5) return;
+ 
+         int[] pattern;
+ 
+@@ -672,6 +705,13 @@ public final class AnimationManager {
+     }
+ 
+     public static void playProgress(Context context, int progressPercent, int progressType, boolean wait) {
++        if (progressPercent < 0 || progressPercent > 100) return;
++        int[] progressArray = StatusManager.getProgressArray();
++        if (progressArray == null || progressArray.length == 0) {
++            if (DEBUG) Log.d(TAG, "Progress array is missing or empty, cannot play animation");
++            return;
++        }
++
+         if (!check("progress", wait))
+             return;
+ 
+@@ -681,14 +721,8 @@ public final class AnimationManager {
+         StatusManager.setProgressAnimationActive(true);
+         StatusManager.setProgressType(progressType);
+ 
+-        int[] progressArray = StatusManager.getProgressArray();
+-        if (progressArray == null) {
+-            if (DEBUG) Log.d(TAG, "Progress array is null, cannot play animation");
+-            return;
+-        }
+-
+         int amount = (int) Math.round((progressPercent / 100D) * progressArray.length);
+-        int last = StatusManager.getProgressLedLast();
++        int last = Math.max(0, Math.min(progressArray.length - 1, StatusManager.getProgressLedLast()));
+         int next = amount - 1;
+ 
+         try {
+@@ -728,8 +762,11 @@ public final class AnimationManager {
+         int[] emptyArray = new int[ResourceUtils.getInteger("glyph_settings_volume_levels_num")];
+         int[] progressArray = StatusManager.getProgressArray();
+ 
+-        if (Arrays.equals(emptyArray, progressArray))
++        if (progressArray == null || progressArray.length == 0 || Arrays.equals(emptyArray, progressArray)) {
++            StatusManager.setProgressAnimationActive(false);
++            StatusManager.setProgressType(0);
+             return;
++        }
+ 
+         if (!check("Dismiss progress", false))
+             return;
+diff --git a/src/co/aospa/glyph/Manager/StatusManager.java b/src/co/aospa/glyph/Manager/StatusManager.java
+index b4eb3f54916b2b70e651cee044bba17061a5d83b..225923428cb73ebd980ce9868b3a1f40ee3b3bb2 100644
+--- a/src/co/aospa/glyph/Manager/StatusManager.java
++++ b/src/co/aospa/glyph/Manager/StatusManager.java
+@@ -23,14 +23,14 @@ public final class StatusManager {
+     private static final String TAG = "GlyphStatusManager";
+     private static final boolean DEBUG = true;
+ 
+-    private static boolean allLedActive = false;
+-    private static boolean animationActive = false;
+-    private static boolean chargingAnimationActive = false;
+-    private static boolean volumeAnimationActive = false;
+-    private static boolean callLedActive = false;
+-    private static boolean essentialLedActive = false;
+-    private static boolean progressAnimationActive = false;
+-    private static boolean batterySavingActive = false;
++    private static volatile boolean allLedActive = false;
++    private static volatile boolean animationActive = false;
++    private static volatile boolean chargingAnimationActive = false;
++    private static volatile boolean volumeAnimationActive = false;
++    private static volatile boolean callLedActive = false;
++    private static volatile boolean essentialLedActive = false;
++    private static volatile boolean progressAnimationActive = false;
++    private static volatile boolean batterySavingActive = false;
+     private static int progressType = 0;
+     private static int progressLedLast = 0;
+     private static int chargingLedLast = 0;
+@@ -39,7 +39,7 @@ public final class StatusManager {
+     private static int[] volumeArray = new int[ResourceUtils.getInteger("glyph_settings_volume_levels_num")];
+     private static int[] progressArray = new int[ResourceUtils.getInteger("glyph_settings_volume_levels_num")];
+ 
+-    private static boolean callLedEnabled = false;
++    private static volatile boolean callLedEnabled = false;
+ 
+     public static boolean isAnimationActive() {
+         return animationActive;
+diff --git a/src/co/aospa/glyph/Services/PowershareService.java b/src/co/aospa/glyph/Services/PowershareService.java
+index d2ea238709e8123e097be096935d0df93c0eaddf..1ff9de28faad4b91bfd7f6e2b96d99d611f84143 100644
+--- a/src/co/aospa/glyph/Services/PowershareService.java
++++ b/src/co/aospa/glyph/Services/PowershareService.java
+@@ -104,68 +104,75 @@ public class PowershareService extends Service {
+ 
+     private class PowershareActiveObserver extends Thread {
+ 
+-        private boolean lastState = false;
++        private boolean lastState;
+         private boolean pause = true;
+-        private boolean ended = false;
+-
+-        private Object mPowershareActiveObserverLock = new Object();
++        private boolean ended;
++        private long generation;
++        private final Object mPowershareActiveObserverLock = new Object();
+ 
+         public void startWatching() {
+-            if (DEBUG) Log.e(TAG, "PowershareActiveObserver: startWatching");
+-            if (super.isAlive()) return;
+-            super.start();
++            synchronized (mPowershareActiveObserverLock) {
++                if (!ended && getState() == Thread.State.NEW) super.start();
++            }
+         }
+ 
+         public void continueWatching() {
+-            if (DEBUG) Log.e(TAG, "PowershareActiveObserver: continueWatching");
+-            if (!pause) return;
+-            pause = false;
+             synchronized (mPowershareActiveObserverLock) {
+-                mPowershareActiveObserverLock.notify();
++                if (ended || !pause) return;
++                pause = false;
++                generation++;
++                mPowershareActiveObserverLock.notifyAll();
+             }
+         }
+ 
+         public void pauseWatching() {
+-            if (DEBUG) Log.e(TAG, "PowershareActiveObserver: pauseWatching");
+-            if (pause) return;
+-            lastState = false;
+-            pause = true;
++            synchronized (mPowershareActiveObserverLock) {
++                if (ended || pause) return;
++                lastState = false;
++                pause = true;
++                generation++;
++                mPowershareActiveObserverLock.notifyAll();
++            }
+         }
+ 
+         public void stopWatching() {
+-            if (DEBUG) Log.e(TAG, "PowershareActiveObserver: stopWatching");
+-            if (pause) this.continueWatching();
+-            ended = true;
+-        }
+-
+-        private void updatePowershareState() {
+-            if (DEBUG) Log.d(TAG, "updatePowershareState: "
+-                    + FileUtils.readLineInt(POWERSHARE_ACTIVE));
+-            if (FileUtils.readLineInt(POWERSHARE_ACTIVE) == 1) {
+-                if (lastState) return;
+-                lastState = true;
+-                AnimationManager.playCsv(mContext, "powershare", true);
+-            } else {
+-                lastState = false;
++            synchronized (mPowershareActiveObserverLock) {
++                ended = true;
++                generation++;
++                mPowershareActiveObserverLock.notifyAll();
+             }
++            interrupt();
+         }
+ 
+         @Override
+         public void run() {
+-            if (DEBUG) Log.e(TAG, "PowershareActiveObserver: run");
+-            while (!ended) {
+-                synchronized (mPowershareActiveObserverLock) {
+-                    if (pause) {
+-                        try {
+-                            if (DEBUG) Log.d(TAG, "mPowershareActiveObserverLock.wait()");
+-                            mPowershareActiveObserverLock.wait();
+-                        } catch (InterruptedException e) {}
++            try {
++                while (true) {
++                    long observedGeneration;
++                    synchronized (mPowershareActiveObserverLock) {
++                        while (pause && !ended) mPowershareActiveObserverLock.wait();
++                        if (ended) return;
++                        observedGeneration = generation;
++                    }
++                    // Do not hold the lifecycle lock during I/O or animation.
++                    boolean active = FileUtils.readLineInt(POWERSHARE_ACTIVE) == 1;
++                    boolean play;
++                    synchronized (mPowershareActiveObserverLock) {
++                        if (ended) return;
++                        if (pause || generation != observedGeneration) continue;
++                        play = active && !lastState;
++                        lastState = active;
++                    }
++                    if (play && !isInterrupted())
++                        AnimationManager.playCsv(mContext, "powershare", true);
++                    synchronized (mPowershareActiveObserverLock) {
++                        if (ended) return;
++                        if (!pause && generation == observedGeneration)
++                            mPowershareActiveObserverLock.wait(500);
+                     }
+                 }
+-                updatePowershareState();
+-                try {
+-                    Thread.sleep(500);
+-                } catch (InterruptedException e) {}
++            } catch (InterruptedException e) {
++                Thread.currentThread().interrupt();
+             }
+         }
+     }
+
+From e6370dc59db3d7fb1f159ec75f36c88cf4f2e691 Mon Sep 17 00:00:00 2001
+From: OpenAI Codex <codex@openai.com>
+Date: Tue, 24 Nov 2026 07:00:37 +0100
+Subject: [PATCH 2/2] Glyph: Preserve PowerShare state on failed reads
+
+Treat invalid or missing sysfs reads as unknown to avoid reporting another activation when the next valid sample is still ON.
+---
+ .../glyph/Services/PowershareService.java     | 27 ++++++++++++++-----
+ 1 file changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/src/co/aospa/glyph/Services/PowershareService.java b/src/co/aospa/glyph/Services/PowershareService.java
+index 1ff9de28faad4b91bfd7f6e2b96d99d611f84143..0e49ae3992da3a52f1c19fb8c29e1f656fb7e86f 100644
+--- a/src/co/aospa/glyph/Services/PowershareService.java
++++ b/src/co/aospa/glyph/Services/PowershareService.java
+@@ -68,6 +68,21 @@ public class PowershareService extends Service {
+         return null;
+     }
+ 
++    private static Boolean readSwitch(String path) {
++        String line = FileUtils.readLine(path);
++        if (line == null) return null;
++        switch (line.trim()) {
++            case "1":
++            case "0x1":
++                return true;
++            case "0":
++            case "0x0":
++                return false;
++            default:
++                return null;
++        }
++    }
++
+     private void onPowershareEnabled() {
+         if (DEBUG) Log.e(TAG, "onPowershareEnabled");
+         mPowershareActiveObserver.continueWatching();
+@@ -92,9 +107,9 @@ public class PowershareService extends Service {
+         }
+ 
+         private void checkIfPowerShareIsEnabled() {
+-            if (DEBUG) Log.e(TAG, "FileObserver: checkIfPowerShareIsEnabled: "
+-                    + FileUtils.readLineInt(POWERSHARE_ENABLED));
+-            if (FileUtils.readLineInt(POWERSHARE_ENABLED) == 1) {
++            Boolean enabled = readSwitch(POWERSHARE_ENABLED);
++            if (enabled == null) return;
++            if (enabled) {
+                 onPowershareEnabled();
+             } else {
+                 onPowershareDisabled();
+@@ -155,13 +170,13 @@ public class PowershareService extends Service {
+                         observedGeneration = generation;
+                     }
+                     // Do not hold the lifecycle lock during I/O or animation.
+-                    boolean active = FileUtils.readLineInt(POWERSHARE_ACTIVE) == 1;
++                    Boolean active = readSwitch(POWERSHARE_ACTIVE);
+                     boolean play;
+                     synchronized (mPowershareActiveObserverLock) {
+                         if (ended) return;
+                         if (pause || generation != observedGeneration) continue;
+-                        play = active && !lastState;
+-                        lastState = active;
++                        play = active != null && active && !lastState;
++                        if (active != null) lastState = active;
+                     }
+                     if (play && !isInterrupted())
+                         AnimationManager.playCsv(mContext, "powershare", true);
