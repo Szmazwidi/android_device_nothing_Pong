@@ -106,6 +106,9 @@ PRODUCT_COPY_FILES += \
 
 $(call soong_config_set,camera,package_name,com.nothing.camera)
 $(call soong_config_set,libcameraservice,ext_lib,//$(LOCAL_PATH):libcameraservice_extension.Pong)
+ifeq ($(TARGET_PONG_KERNEL),6.18)
+$(call soong_config_set_bool,pong_camera,torch_618,true)
+endif
 
 # Charging
 PRODUCT_PACKAGES += \

@@ -1,0 +1,65 @@
+diff --git a/services/camera/libcameraservice/common/CameraProviderExtension.cpp b/services/camera/libcameraservice/common/CameraProviderExtension.cpp
+index eb3746b513..44b2fc92af 100644
+--- a/services/camera/libcameraservice/common/CameraProviderExtension.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderExtension.cpp
+@@ -35,3 +35,8 @@ __attribute__((weak)) int32_t getTorchStrengthLevelExt() {
+ __attribute__((weak)) void setTorchStrengthLevelExt(__unused int32_t torchStrength, __unused bool enabled) {
+     // Nothing
+ }
++
++__attribute__((weak)) int32_t setTorchStrengthLevelCheckedExt(int32_t torchStrength, bool enabled) {
++    setTorchStrengthLevelExt(torchStrength, enabled);
++    return 0;
++}
+diff --git a/services/camera/libcameraservice/common/CameraProviderExtension.h b/services/camera/libcameraservice/common/CameraProviderExtension.h
+index 693400b759..acbaa067c9 100644
+--- a/services/camera/libcameraservice/common/CameraProviderExtension.h
++++ b/services/camera/libcameraservice/common/CameraProviderExtension.h
+@@ -21,3 +21,5 @@ extern int32_t getTorchDefaultStrengthLevelExt();
+ extern int32_t getTorchMaxStrengthLevelExt();
+ extern int32_t getTorchStrengthLevelExt();
+ extern void setTorchStrengthLevelExt(int32_t torchStrength, bool enabled);
++// Return zero on success or a negative status when programming the torch fails.
++extern int32_t setTorchStrengthLevelCheckedExt(int32_t torchStrength, bool enabled);
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index b92fa32f9f..f669224bcf 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -587,6 +587,7 @@ status_t CameraProviderManager::getTorchStrengthLevel(const std::string &id,
+     // Otherwise fallback to the default impl.
+     if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+         int32_t strength = getTorchStrengthLevelExt();
++        if (strength < 0) return strength;
+         *torchStrength = strength;
+         return OK;
+     } else {
+@@ -617,7 +618,12 @@ status_t CameraProviderManager::turnOnTorchWithStrengthLevel(const std::string &
+                     __FUNCTION__, id.c_str(), res);
+             return res;
+         }
+-        setTorchStrengthLevelExt(torchStrength, true);
++        res = setTorchStrengthLevelCheckedExt(torchStrength, true);
++        if (res != OK) {
++            status_t off = deviceInfo->setTorchMode(false);
++            if (off != OK) ALOGE("Torch rollback failed for %s: %d", id.c_str(), off);
++            return res;
++        }
+         deviceInfo->mTorchStrengthLevel = torchStrength;
+         return OK;
+     } else {
+@@ -721,8 +727,13 @@ status_t CameraProviderManager::setTorchMode(const std::string &id, bool enabled
+             (res == OK || !enabled)) {
+         // Need to reset torch strength back to default when torch is turned off
+         int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
+-        setTorchStrengthLevelExt(defaultLevel, enabled);
+-        deviceInfo->mTorchStrengthLevel = defaultLevel;
++        status_t strength = setTorchStrengthLevelCheckedExt(defaultLevel, enabled);
++        if (strength != OK && enabled) {
++            status_t off = deviceInfo->setTorchMode(false);
++            if (off != OK) ALOGE("Torch rollback failed for %s: %d", id.c_str(), off);
++        }
++        if (res == OK) res = strength;
++        if (res == OK) deviceInfo->mTorchStrengthLevel = defaultLevel;
+     }
+     return res;
+ }
