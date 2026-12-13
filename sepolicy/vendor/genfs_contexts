@@ -47,6 +47,10 @@ genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,
 genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_1/brightness          u:object_r:sysfs_torch:s0
 genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_1/max_brightness      u:object_r:sysfs_torch:s0
 genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0/brightness         u:object_r:sysfs_torch:s0
+# Linux 6.18 SPMI topology
+genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0/brightness          u:object_r:sysfs_torch:s0
+genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_3/brightness          u:object_r:sysfs_torch:s0
+genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_2/brightness         u:object_r:vendor_sysfs_pong_torch_status:s0
 
 # Linux6.18 device paths observed by SystemSuspend; statistics only, no new allow rules.
 genfscon sysfs /devices/platform/soc/1c00000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0/mhi_1103_00.01.00/wakeup u:object_r:sysfs_wakeup:s0

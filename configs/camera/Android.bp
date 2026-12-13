@@ -6,7 +6,11 @@
 
 cc_library_static {
     name: "libcameraservice_extension.Pong",
-    srcs: ["CameraProviderExtension.cpp"],
+    srcs: select(soong_config_variable("pong_camera", "torch_618"), {
+        true: ["CameraProviderExtension618.cpp"],
+        default: ["CameraProviderExtension.cpp"],
+    }),
+    shared_libs: ["liblog"],
     include_dirs: [
         "frameworks/av/services/camera/libcameraservice/common"
     ],
