@@ -1,5 +1,20 @@
 # Nothing Phone (2) — Pong
 
+## Pong 6.18.66 torch integration
+
+[Szmazwidi](https://github.com/Szmazwidi) maintains and co-develops the Pong
+port with OpenAI Codex. For [the two-channel torch change](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/a9fe6434e25dd3ce8c943edba11a8a64c8b27068),
+Szmazwidi contributed the project baseline and hardware validation, including
+visual confirmation that the torch went out. This mattered because the two
+channel settings remained latched even when the light was off.
+
+The tested pair includes [the camera service patch](patches/frameworks-av/0001-pong-checked-torch.patch)
+for DerpFest-AOSP frameworks/av at `e90c7fbb4ad6b424a48e90f1517c9ae786837ce7`.
+The camera extension builds on work by the LibreMobileOS Foundation, Dhina17,
+bengris32 and John Galt. Existing licenses and author credits apply.
+
+## Historical CLG43 build notes
+
 This branch packages the CLG43 community source candidate for Android 17 and
 Linux 6.18.60, with 293 signed modules and 100 first-stage modules. Select the
 matching community prebuilt and kernel/module manifest as one coherent set.
