@@ -1,5 +1,20 @@
 # Nothing Phone (2) — Pong
 
+## Pong sensor and RichTap integration and qualification
+
+[Szmazwidi](https://github.com/Szmazwidi) co-develops and maintains the
+Nothing Phone (2) port with OpenAI Codex.
+
+The joint work covers integration and device qualification of the
+[archived sensor and RichTap changes](patches/pong-b06/README.md).
+The original archive names no individual patch author. The patch and
+the AOSP and LineageOS notices remain unchanged.
+
+See source revision
+[cd17b51cf](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/cd17b51cf4390cd2c3d0c1528bc8a58e76bbca76).
+
+## Earlier build notes
+
 This branch packages the CLG43 community source candidate for Android 17 and
 Linux 6.18.60, with 293 signed modules and 100 first-stage modules. Select the
 matching community prebuilt and kernel/module manifest as one coherent set.
