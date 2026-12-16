@@ -1,5 +1,24 @@
 # Nothing Phone (2) — Pong
 
+## Pong R2 device configuration and qualification
+
+[Szmazwidi](https://github.com/Szmazwidi) co-develops and maintains the
+Nothing Phone (2) port with OpenAI Codex.
+
+The joint integration covered the charging configuration, experimental
+LHDC selection and the [R2 source record](manifests/community-6.18.64-rc/experiments/r2-reviewed/README.md).
+The R2 OTA completed its merge on the Phone (2). LHDC playback with a
+compatible receiver remains unverified. Imported patches retain their
+original authors and licenses.
+
+Source revisions for this work include
+[ab3734a63](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/ab3734a63a51eb2ba13b1911c334f80c044761bd),
+[d9e2ba9b1](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/d9e2ba9b130184aa659dd06dbf002a9131408556),
+[1624f6fa5](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/1624f6fa5fdbae1115da56a7252a9ca8e9d396a7),
+[6ed8f2a33](https://github.com/Szmazwidi/android_device_nothing_Pong/commit/6ed8f2a33460c7245f1e1f7a4848f26e3908eab6).
+
+## Earlier build notes
+
 This branch contains the Android 17 / Linux 6.18.64 RC device configuration.
 The [6.18.64 build recipe](manifests/community-6.18.64-rc/README.md) pins the
 kernel, all modules and the Android source snapshot. It includes the charging,
