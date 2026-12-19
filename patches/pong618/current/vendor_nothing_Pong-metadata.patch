@@ -1,0 +1,147 @@
+diff --git a/Android.bp b/Android.bp
+index 3ce9746be720b29d899db9becab8073926bf2d4e..2204657f76c0105fb569148f8132193011ede716 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -18294,7 +18294,6 @@ cc_prebuilt_library_shared {
+                 "proprietary/vendor/lib64/libntcamallocator.so",
+             ],
+             shared_libs: [
+-                "libui_shim",
+                 "libc++",
+                 "libcutils",
+                 "liblog",
+@@ -18725,7 +18724,7 @@ cc_prebuilt_library_shared {
+                 "libcutils",
+                 "liblog",
+                 "libutils",
+-                "vendor.qti.hardware.camera.postproc@1.0",
++                "vendor.qti.camera.postproc@1.0-pong-oem",
+                 "libbase",
+                 "libhidlbase",
+                 "libbinder_ndk",
+@@ -25452,6 +25451,34 @@ cc_prebuilt_library_shared {
+     soc_specific: true,
+ }
+ 
++cc_prebuilt_library_shared {
++    name: "vendor.qti.camera.postproc@1.0-pong-oem",
++    owner: "nothing",
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so",
++            ],
++            shared_libs: [
++                "libhidlbase",
++                "liblog",
++                "libutils",
++                "libcutils",
++                "libc++",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    prefer: true,
++    soc_specific: true,
++}
++
+ cc_prebuilt_library_shared {
+     name: "vendor.qti.data.factory@2.0",
+     owner: "nothing",
+@@ -26218,7 +26245,7 @@ cc_prebuilt_library_shared {
+                 "vendor.qti.hardware.display.allocator@4.0",
+                 "vendor.qti.hardware.display.mapper@4.0",
+                 "vendor.qti.hardware.display.mapperextensions@1.1",
+-                "vendor.qti.hardware.camera.postproc@1.0",
++                "vendor.qti.camera.postproc@1.0-pong-oem",
+                 "libz",
+                 "libc",
+                 "libm",
+@@ -32357,15 +32384,6 @@ dex_import {
+     product_specific: true,
+ }
+ 
+-dex_import {
+-    name: "androidx.camera.extensions.impl.advanced",
+-    owner: "nothing",
+-    jars: [
+-        "proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar",
+-    ],
+-    system_ext_specific: true,
+-}
+-
+ dex_import {
+     name: "com.android.hotwordenrollment.common.util",
+     owner: "nothing",
+@@ -35817,3 +35835,25 @@ install_symlink {
+     installed_location: "lib64/libq3dtools_adreno.so",
+     symlink_target: "/vendor/lib64/egl/libq3dtools_adreno.so",
+ }
++
++// Select PongCameraExtensions only with a working Nothing OfflineProc stack.
++// The Night processor requires offlineproc_jni and the media.offline service.
++prebuilt_etc {
++    name: "PongCameraExtensionsXml",
++    src: "proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml",
++    filename_from_src: true,
++    sub_dir: "permissions",
++    system_ext_specific: true,
++}
++
++dex_import {
++    name: "PongCameraExtensions",
++    owner: "nothing",
++    stem: "androidx.camera.extensions.impl.advanced",
++    jars: ["proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar"],
++    system_ext_specific: true,
++    required: [
++        "PongCameraExtensionsXml",
++        "libencoderjpeg_jni",
++    ],
++}
+diff --git a/Pong-vendor.mk b/Pong-vendor.mk
+index fdd923ed299e24a14411dc22a6dc961aab92ff89..2d107a26f8aed09f9b152fe6594ef0dca3d0f010 100644
+--- a/Pong-vendor.mk
++++ b/Pong-vendor.mk
+@@ -121,7 +121,6 @@ PRODUCT_COPY_FILES += \
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/vendor.qti.hardware.qccsyshal@1.2-service.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/vendor.qti.hardware.qccsyshal@1.2-service.rc \
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/vendor.qti.qccsyshal_aidl-service.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/vendor.qti.qccsyshal_aidl-service.rc \
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/wfdservice.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/wfdservice.rc \
+-    vendor/nothing/Pong/proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/advancedSample_camera_extensions.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.android.hotwordenrollment.common.util.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.android.hotwordenrollment.common.util.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.nothing.feature.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.nothing.feature.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.qti.dpmframework.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.qti.dpmframework.xml \
+@@ -1496,6 +1495,7 @@ PRODUCT_PACKAGES += \
+     vendor.libdpmframework \
+     vendor.libdpmtcm \
+     vendor.libmwqemiptablemgr \
++    vendor.qti.camera.postproc@1.0-pong-oem \
+     vendor.qti.data.factory@2.0 \
+     vendor.qti.data.factory@2.1 \
+     vendor.qti.data.factory@2.2 \
+@@ -1797,7 +1797,6 @@ PRODUCT_PACKAGES += \
+     uimgbalibrary \
+     uimgbamanagerlibrary \
+     uimservicelibrary \
+-    androidx.camera.extensions.impl.advanced \
+     com.android.hotwordenrollment.common.util \
+     com.qti.dpmframework \
+     dpmapi \
+diff --git a/proprietary/vendor/etc/media_codecs_cape.xml b/proprietary/vendor/etc/media_codecs_cape.xml
+index c1c497ec5bb86dea5fef3a6bb578ad7f307cb101..16a7a988576fdf425c98e2cfc696e7b0940b8b1a 100644
+--- a/proprietary/vendor/etc/media_codecs_cape.xml
++++ b/proprietary/vendor/etc/media_codecs_cape.xml
+@@ -84,6 +84,7 @@
+ 
+ <MediaCodecs>
+     <Include href="media_codecs_c2_audio.xml" />
++    <Include href="media_codecs_dolby_audio.xml" />
+     <Settings>
+         <Setting name="max-video-encoder-input-buffers" value="11" />
+     </Settings>

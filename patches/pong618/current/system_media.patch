@@ -1,0 +1,159 @@
+diff --git a/camera/src/camera_metadata.c b/camera/src/camera_metadata.c
+index ef197fef6e6c59f2a405926f6c1203e0a7afa348..7312865a332786c1527dd718f82a73e414953350 100644
+--- a/camera/src/camera_metadata.c
++++ b/camera/src/camera_metadata.c
+@@ -304,10 +304,10 @@ size_t calculate_camera_metadata_size(size_t entry_count,
+     size_t memory_needed = sizeof(camera_metadata_t);
+     // Start entry list at aligned boundary
+     memory_needed = ALIGN_TO(memory_needed, ENTRY_ALIGNMENT);
+-    memory_needed += sizeof(camera_metadata_buffer_entry_t[entry_count]);
++    memory_needed += sizeof(camera_metadata_buffer_entry_t) * entry_count;
+     // Start buffer list at aligned boundary
+     memory_needed = ALIGN_TO(memory_needed, DATA_ALIGNMENT);
+-    memory_needed += sizeof(uint8_t[data_count]);
++    memory_needed += sizeof(uint8_t) * data_count;
+     // Make sure camera metadata can be stacked in continuous memory
+     memory_needed = ALIGN_TO(memory_needed, METADATA_PACKET_ALIGNMENT);
+     return memory_needed;
+@@ -362,9 +362,9 @@ camera_metadata_t* copy_camera_metadata(void *dst, size_t dst_size,
+     metadata->vendor_id = src->vendor_id;
+ 
+     memcpy(get_entries(metadata), get_entries(src),
+-            sizeof(camera_metadata_buffer_entry_t[metadata->entry_count]));
++            sizeof(camera_metadata_buffer_entry_t) * metadata->entry_count);
+     memcpy(get_data(metadata), get_data(src),
+-            sizeof(uint8_t[metadata->data_count]));
++            sizeof(uint8_t) * metadata->data_count);
+ 
+     assert(validate_camera_metadata_structure(metadata, NULL) == OK);
+     return metadata;
+@@ -456,11 +456,12 @@ int validate_camera_metadata_structure(const camera_metadata_t *metadata,
+         return CAMERA_METADATA_VALIDATION_ERROR;
+     }
+ 
+-    // Create an aligned header
++    // Shifted, byte-packed input is supported. Only use aligned locals for typed reads.
++    const uint8_t *bytes = (const uint8_t *)metadata;
+     camera_metadata_t headerCopy;
+     const camera_metadata_t *header;
+     if (alignmentOffset != 0) {
+-        memcpy(&headerCopy, metadata, sizeof(camera_metadata_t));
++        memcpy(&headerCopy, bytes, sizeof(headerCopy));
+         header = &headerCopy;
+     } else {
+         header = metadata;
+@@ -530,24 +531,21 @@ int validate_camera_metadata_structure(const camera_metadata_t *metadata,
+ 
+     // Validate each entry
+     const metadata_size_t entry_count = header->entry_count;
+-    camera_metadata_buffer_entry_t *entries = get_entries(metadata);
++    const uint8_t *entries = bytes + header->entries_start;
+ 
+     for (size_t i = 0; i < entry_count; ++i) {
+ 
+-        if ((uintptr_t)&entries[i] + alignmentOffset !=
+-                ALIGN_TO((uintptr_t)&entries[i] + alignmentOffset, ENTRY_ALIGNMENT)) {
++        const uint8_t *entryBytes = entries + i * sizeof(camera_metadata_buffer_entry_t);
++        if ((uintptr_t)entryBytes + alignmentOffset !=
++                ALIGN_TO((uintptr_t)entryBytes + alignmentOffset, ENTRY_ALIGNMENT)) {
+             ALOGE("%s: Entry index %zu had bad alignment (address %p),"
+                   " expected alignment %zu",
+-                  __FUNCTION__, i, &entries[i], ENTRY_ALIGNMENT);
++                  __FUNCTION__, i, entryBytes, ENTRY_ALIGNMENT);
+             return CAMERA_METADATA_VALIDATION_ERROR;
+         }
+ 
+         camera_metadata_buffer_entry_t entry;
+-        if (alignmentOffset != 0) {
+-            memcpy(&entry, entries + i, sizeof(camera_metadata_buffer_entry_t));
+-        } else {
+-            entry = entries[i];
+-        }
++        memcpy(&entry, entryBytes, sizeof(entry));
+ 
+         if (entry.type >= NUM_TYPES) {
+             ALOGE("%s: Entry index %zu had a bad type %d",
+@@ -574,27 +572,25 @@ int validate_camera_metadata_structure(const camera_metadata_t *metadata,
+         }
+ 
+         if (data_size != 0) {
+-            camera_metadata_data_t *data =
+-                    (camera_metadata_data_t*) (get_data(metadata) +
+-                                               entry.data.offset);
++            const uint8_t *data = bytes + header->data_start + entry.data.offset;
+ 
+             if ((uintptr_t)data + alignmentOffset !=
+                         ALIGN_TO((uintptr_t)data + alignmentOffset, DATA_ALIGNMENT)) {
+                 ALOGE("%s: Entry index %zu had bad data alignment (address %p),"
+                       " expected align %zu, (tag name %s, data size %zu)",
+                       __FUNCTION__, i, data, DATA_ALIGNMENT,
+-                      get_local_camera_metadata_tag_name(entry.tag, metadata) ?
++                      get_local_camera_metadata_tag_name(entry.tag, header) ?
+                               : "unknown", data_size);
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+ 
+             size_t data_entry_end = entry.data.offset + data_size;
+             if (data_entry_end < entry.data.offset || // overflow check
+-                data_entry_end > metadata->data_capacity) {
++                data_entry_end > header->data_capacity) {
+ 
+                 ALOGE("%s: Entry index %zu data ends (%zu) beyond the capacity "
+                       "%" PRIu32, __FUNCTION__, i, data_entry_end,
+-                      metadata->data_capacity);
++                      header->data_capacity);
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+ 
+@@ -602,7 +598,7 @@ int validate_camera_metadata_structure(const camera_metadata_t *metadata,
+             if (entry.data.offset != 0) {
+                 ALOGE("%s: Entry index %zu had 0 items, but offset was non-0 "
+                      "(%" PRIu32 "), tag name: %s", __FUNCTION__, i, entry.data.offset,
+-                        get_local_camera_metadata_tag_name(entry.tag, metadata) ? : "unknown");
++                        get_local_camera_metadata_tag_name(entry.tag, header) ? : "unknown");
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+         } // else data stored inline, so we look at value which can be anything.
+@@ -635,9 +631,9 @@ int append_camera_metadata(camera_metadata_t *dst,
+     }
+ 
+     memcpy(get_entries(dst) + dst->entry_count, get_entries(src),
+-            sizeof(camera_metadata_buffer_entry_t[src->entry_count]));
++            sizeof(camera_metadata_buffer_entry_t) * src->entry_count);
+     memcpy(get_data(dst) + dst->data_count, get_data(src),
+-            sizeof(uint8_t[src->data_count]));
++            sizeof(uint8_t) * src->data_count);
+     if (dst->data_count != 0) {
+         camera_metadata_buffer_entry_t *entry = get_entries(dst) + dst->entry_count;
+         for (size_t i = 0; i < src->entry_count; i++, entry++) {
+diff --git a/camera/tests/camera_metadata_tests.cpp b/camera/tests/camera_metadata_tests.cpp
+index a99ccc6c6a3d6a9b2036f4e1f23e4e391c22c18a..5c846fa8de12d437e273283c1f7715876977f623 100644
+--- a/camera/tests/camera_metadata_tests.cpp
++++ b/camera/tests/camera_metadata_tests.cpp
+@@ -104,6 +104,8 @@ TEST(camera_metadata, allocate_nothing) {
+     EXPECT_EQ((size_t)0, get_camera_metadata_entry_capacity(m));
+     EXPECT_EQ((size_t)0, get_camera_metadata_data_count(m));
+     EXPECT_EQ((size_t)0, get_camera_metadata_data_capacity(m));
++
++    FINISH_USING_CAMERA_METADATA(m);
+ }
+ 
+ TEST(camera_metadata, place_normal) {
+@@ -1230,6 +1232,8 @@ TEST(camera_metadata, delete_metadata) {
+         exposureTimeFound += *e2.data.i64;
+     }
+     EXPECT_EQ(exposureTimeExpected, exposureTimeFound);
++
++    FINISH_USING_CAMERA_METADATA(m);
+ }
+ 
+ TEST(camera_metadata, update_metadata) {
+@@ -1700,6 +1704,8 @@ TEST(camera_metadata, update_metadata) {
+     }
+     EXPECT_EQ(exposureTimeExpected, exposureTimeFound);
+ 
++    FINISH_USING_CAMERA_METADATA(m);
++    FINISH_USING_CAMERA_METADATA(m2);
+ }
+ 
+ TEST(camera_metadata, memcpy) {

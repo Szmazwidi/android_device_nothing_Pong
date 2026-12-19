@@ -1,0 +1,51 @@
+diff --git a/lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java b/lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java
+index b6a99ef2ff46fb7dd66527c3f86cdb983f4916b1..b06d989e8e2891d6c9a2f08eb2800bd0019ad455 100644
+--- a/lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java
++++ b/lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java
+@@ -117,14 +117,14 @@ public class ChargingControlController extends LineageHealthFeature {
+             } else if (mDeadline.isSupported()) {
+                 mCurrentProvider = mDeadline;
+             } else {
+-                Log.wtf(TAG, "No charging control provider is supported");
++                Log.i(TAG, "No charging control provider is available");
+             }
+         }
+     }
+ 
+     @Override
+     public boolean isSupported() {
+-        return mChargingControl != null;
++        return mChargingControl != null && mCurrentProvider != null;
+     }
+ 
+     public boolean isEnabled() {
+@@ -144,16 +144,16 @@ public class ChargingControlController extends LineageHealthFeature {
+     }
+ 
+     public boolean setMode(int mode) {
+-        if (mode < MODE_NONE || mode > MODE_LIMIT) {
++        if (!isSupported() || mode < MODE_NONE || mode > MODE_LIMIT) {
+             return false;
+         }
+ 
+-        mCurrentProvider = getProviderForMode(mode);
+-
+-        if (mCurrentProvider == null) {
++        ChargingControlProvider provider = getProviderForMode(mode);
++        if (provider == null) {
+             return false;
+         }
+ 
++        mCurrentProvider = provider;
+         putInt(LineageSettings.System.CHARGING_CONTROL_MODE, mode);
+         return true;
+     }
+@@ -274,7 +274,7 @@ public class ChargingControlController extends LineageHealthFeature {
+ 
+     @Override
+     public void onStart() {
+-        if (mChargingControl == null) {
++        if (!isSupported()) {
+             return;
+         }
+ 

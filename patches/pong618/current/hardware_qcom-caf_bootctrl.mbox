@@ -1,0 +1,47 @@
+From e8b4ff3f2337f7facd98797872299793b0440c74 Mon Sep 17 00:00:00 2001
+From: Szmazwidi <41992304+Szmazwidi@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 18:01:48 +0100
+Subject: [PATCH] gpt-utils: integrate the existing UFS BSG path for Pong on
+ LineageOS
+
+Keep the BSG path usable when the kernel does not expose a generic
+SCSI node. Retain the SG checks in SG builds, and propagate real
+set_boot_lun() failures on both paths.
+
+Apply only the existing BSG hunk shared by the two Pong working-tree
+overlays (derp17 and clean-android-rc2, batch 137). Their original
+author and commit were not recorded. Credit here covers the local
+LineageOS integration, not authorship of the imported hunk. Exclude
+the unrelated activation policy change.
+
+Overlay-SHA256: f346d7e5467556851a93b13b7f6e3db9880dec730515c3aec312003474455296
+Pong-Base: LineageOS 24.0 EEA 216, kernel 6.18.66
+Tested: dispatch matrix (64 cases), ABI comparison for both services
+Tested: recovery 218 activating slot B for 216 (batch 219)
+Change-Id: Ic8fcc78f0ee9ee21b89c063bb512b2bd4d36817a
+---
+ gpt-utils/gpt-utils.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/gpt-utils/gpt-utils.cpp b/gpt-utils/gpt-utils.cpp
+index e1db6931afeaaee73efbe2bcf58c6d2a9a572d5c..d119c5c4b8ff5439516fe8f5fab2210d811c39cc 100644
+--- a/gpt-utils/gpt-utils.cpp
++++ b/gpt-utils/gpt-utils.cpp
+@@ -689,9 +689,17 @@ int gpt_utils_set_xbl_boot_partition(enum boot_chain chain)
+         if (get_scsi_node_from_bootdevice(boot_dev,
+                                 sg_dev_node,
+                                 sizeof(sg_dev_node))) {
++#ifdef _BSG_FRAMEWORK_KERNEL_HEADERS
++                /* The boot LUN is set through /dev/ufs-bsg*; the SCSI generic
++                 * node is not used. Kernels without CONFIG_CHR_DEV_SG (GKI 6.x)
++                 * have no scsi_generic directory, so do not fail here. */
++                fprintf(stderr, "%s: no scsi generic node for %s, using ufs-bsg\n",
++                                __func__, boot_dev);
++#else
+                 fprintf(stderr, "%s: Failed to get scsi node path for xblbak\n",
+                                 __func__);
+                 goto error;
++#endif
+         }
+         /* set boot lun using /dev/sg or /dev/ufs-bsg* */
+         if (set_boot_lun(sg_dev_node, boot_lun_id)) {

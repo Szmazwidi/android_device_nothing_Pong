@@ -1,0 +1,649 @@
+diff --git a/core/java/android/view/Choreographer.java b/core/java/android/view/Choreographer.java
+index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..ebe32b7db890122b468a8213ead20c6dcd85f352 100644
+--- a/core/java/android/view/Choreographer.java
++++ b/core/java/android/view/Choreographer.java
+@@ -274,8 +274,10 @@ public final class Choreographer {
+             accumulatedDelayNanos = 0;
+         }
+ 
+-        public boolean maxDelayReached() {
+-            return accumulatedDelayNanos >= MAX_BUFFER_STUFFING_DELAY_NS;
++        public boolean wouldExceedMaxDelay(long frameIntervalNanos) {
++            // Reserve the entire next vsync, including after a refresh rate change.
++            return frameIntervalNanos <= 0
++                    || frameIntervalNanos > MAX_BUFFER_STUFFING_DELAY_NS - accumulatedDelayNanos;
+         }
+     }
+ 
+@@ -1007,7 +1009,8 @@ public final class Choreographer {
+                     mBufferStuffingState.isRecovering = true;
+                 }
+ 
+-                if (bufferStuffingRecoveryThreshold() && mBufferStuffingState.maxDelayReached()) {
++                if (bufferStuffingRecoveryThreshold()
++                        && mBufferStuffingState.wouldExceedMaxDelay(vsyncEventData.frameInterval)) {
+                     Trace.instant(Trace.TRACE_TAG_VIEW,
+                             "buffer stuffed - max recovery delay reached");
+                 } else {
+diff --git a/core/java/android/view/ViewRootImpl.java b/core/java/android/view/ViewRootImpl.java
+index f4c2999537d4f4c05ed9d089ef66227982e9a897..3e3a4101984c24ff1d202fb280f1d7ab45112733 100644
+--- a/core/java/android/view/ViewRootImpl.java
++++ b/core/java/android/view/ViewRootImpl.java
+@@ -728,6 +728,8 @@ public final class ViewRootImpl implements ViewParent,
+         mViewFrameInfo.populateFrameInfo(frameInfo);
+         mViewFrameInfo.reset();
+         mInputEventAssigner.notifyFrameProcessed();
++        // ThreadedRenderer calls syncAndDrawFrame immediately after this returns.
++        if (mFrameQueueRecovery != null) mQueueSyncStart = System.nanoTime();
+         return frameInfo;
+     }
+ 
+@@ -5341,6 +5343,7 @@ public final class ViewRootImpl implements ViewParent,
+             }
+         }
+ 
++        if (!hasWindowFocus && mFrameQueueRecovery != null) mFrameQueueRecovery.reset();
+         mAttachInfo.mHasWindowFocus = hasWindowFocus;
+ 
+         if (!fakeFocus) {
+@@ -6318,6 +6321,7 @@ public final class ViewRootImpl implements ViewParent,
+ 
+                 long timeNs = SystemClock.uptimeNanos();
+                 mAttachInfo.mThreadedRenderer.draw(mView, mAttachInfo, this);
++                if (mFrameQueueRecovery != null) mQueueSyncEnd = System.nanoTime();
+ 
+                 // Only trigger once per {@link ViewRootImpl} instance.
+                 if (mRenderThreadDrawStartTimeNs == -1) {
+@@ -11214,6 +11218,7 @@ public final class ViewRootImpl implements ViewParent,
+     @UnsupportedAppUsage
+     QueuedInputEvent enqueueInputEvent(InputEvent event,
+             InputEventReceiver receiver, int flags, boolean processImmediately) {
++        if (mFrameQueueRecovery != null) mLastQueueInputTime = System.nanoTime();
+         QueuedInputEvent q = obtainQueuedInputEvent(event, receiver, flags);
+ 
+         if (event instanceof MotionEvent) {
+@@ -11442,10 +11447,75 @@ public final class ViewRootImpl implements ViewParent,
+         return consumedBatches;
+     }
+ 
++    // Only the active application's own traversal can move. Do not defer input,
++    // a layout pass, a sync participant, or another window on the same looper.
++    // Opt in one application at window creation for the on-device regression test.
++    // No persistent setting, registration or presentation sampling for other windows.
++    private final String mFrameQueuePackage = "Pong".equals(Build.DEVICE)
++            && Process.isApplicationUid(Process.myUid())
++            ? SystemProperties.get("debug.hwui.pong_pacing", "") : "";
++    private FrameQueueRecovery mFrameQueueRecovery;
++    private long mQueueSyncStart;
++    private long mQueueSyncEnd;
++    private int mQueueSurfaceSequence;
++    private long mLastQueueInputTime;
++
++    private boolean deferQueuedTraversal(Choreographer.FrameData data) {
++        if (mFrameQueuePackage.isEmpty() || !mFrameQueuePackage.equals(mContext.getPackageName())
++                || !Flags.bufferStuffingMultiRecovery()
++                || !Flags.bufferStuffingRecoveryThreshold()
++                || !com.android.window.flags.Flags.sdkDesiredPresentTime()) {
++            return false;
++        }
++        if (!mTraversalScheduled || !mAdded || mRemoved || mStopped || mFirst
++                || (mWindowAttributes.type != TYPE_BASE_APPLICATION
++                    && mWindowAttributes.type != WindowManager.LayoutParams.TYPE_APPLICATION)
++                || !mAppVisible || !mAttachInfo.mHasWindowFocus
++                || mViewVisibility != View.VISIBLE || !mLastTraversalWasVisible
++                || mAttachInfo.mDisplayState != Display.STATE_ON || mIsAmbientMode
++                || mDisplay.getDisplayId() != Display.DEFAULT_DISPLAY
++                || !isHardwareEnabled() || mSurfaceHolder != null || !mSurface.isValid()
++                || !mSurfaceControl.isValid() || mLayoutRequested || mReportNextDraw
++                || mActiveSurfaceSyncGroup != null || isInWMSRequestedSync() || mSyncBuffer
++                || mSyncSeqId > mLastSyncSeqId || mHasPendingTransactions
++                || mWasLastDrawCanceled || mForceNextWindowRelayout || mWindowAttributesChanged
++                || mDragResizing || mPendingDragResizing || mIsInTraversal
++                || (mPendingTransitions != null && !mPendingTransitions.isEmpty())) {
++            if (mFrameQueueRecovery != null) mFrameQueueRecovery.reset();
++            return false;
++        }
++        if (mFrameQueueRecovery == null) mFrameQueueRecovery = new FrameQueueRecovery();
++        if (mQueueSurfaceSequence != mSurfaceSequenceId) {
++            mQueueSurfaceSequence = mSurfaceSequenceId;
++            mFrameQueueRecovery.reset();
++        }
++        final long interval = mChoreographer.getFrameIntervalNanos();
++        final boolean input = mPendingInputEventCount != 0 || mProcessInputEventsScheduled
++                || mConsumeBatchedInputScheduled || mConsumeBatchedInputImmediatelyScheduled
++                || mUnbufferedInputDispatch
++                || System.nanoTime() - mLastQueueInputTime < 2 * interval;
++        final Choreographer.FrameTimeline frame = data.getPreferredFrameTimeline();
++        return mFrameQueueRecovery.defer(this, mHandler, frame.getVsyncId(),
++                frame.getExpectedPresentationTimeNanos(), interval, input);
++    }
++
+     final class TraversalCallback implements Choreographer.VsyncCallback {
+         @Override
+         public void onVsync(Choreographer.FrameData frameData) {
++            if (deferQueuedTraversal(frameData)) {
++                // Leave mTraversalScheduled and its existing sync barrier intact.
++                // unscheduleTraversals can still cancel this exact callback.
++                mChoreographer.postVsyncCallback(
++                        Choreographer.CALLBACK_TRAVERSAL, mTraversalCallback);
++                return;
++            }
++            final long start = mFrameQueueRecovery == null ? 0 : System.nanoTime();
++            if (start != 0) mQueueSyncStart = mQueueSyncEnd = 0;
+             doTraversal(frameData.getFrameTimeNanos());
++            if (start != 0) {
++                mFrameQueueRecovery.traversalFinished(start, mQueueSyncStart, mQueueSyncEnd,
++                        System.nanoTime());
++            }
+         }
+     }
+     final TraversalCallback mTraversalCallback = new TraversalCallback();
+diff --git a/core/jni/android_hardware_camera2_DngCreator.cpp b/core/jni/android_hardware_camera2_DngCreator.cpp
+index 3c62c08fa1931e0ce075e27577bd25f8ae7c5b78..541a0d4c0deca6c2918d335c11202f8535816ac9 100644
+--- a/core/jni/android_hardware_camera2_DngCreator.cpp
++++ b/core/jni/android_hardware_camera2_DngCreator.cpp
+@@ -801,19 +801,22 @@ static int32_t getAppropriateModeTag(int32_t tag, bool maximumResolution) {
+     }
+ }
+ 
+-static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics, uint32_t imageWidth,
++static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics,
++                                         const CameraMetadata& result, uint32_t imageWidth,
+                                          uint32_t imageHeight, const sp<TiffWriter> writer,
+                                          JNIEnv* env) {
+-    // If this isn't an ultra-high resolution sensor, return false;
++    // The capture result can identify maximum mode even without the full UHR capability.
++    const auto pixelMode = result.find(ANDROID_SENSOR_PIXEL_MODE);
++    const bool capturedInMaximumResolution = pixelMode.count == 1 &&
++            pixelMode.data.u8[0] == ANDROID_SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION;
+     camera_metadata_ro_entry capabilitiesEntry =
+             characteristics.find(ANDROID_REQUEST_AVAILABLE_CAPABILITIES);
+     size_t capsCount = capabilitiesEntry.count;
+     const uint8_t* caps = capabilitiesEntry.data.u8;
+-    if (std::find(caps, caps + capsCount,
++    if (!capturedInMaximumResolution && std::find(caps, caps + capsCount,
+                   ANDROID_REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) ==
+         caps + capsCount) {
+-        // not an ultra-high resolution sensor, cannot have a maximum resolution
+-        // mode image.
++        // Neither the result nor the static capability identifies maximum mode.
+         return false;
+     }
+ 
+@@ -878,7 +881,7 @@ static status_t calculateAndSetCrop(JNIEnv* env, const CameraMetadata& character
+ }
+ 
+ static bool validateDngHeader(JNIEnv* env, sp<TiffWriter> writer,
+-        const CameraMetadata& characteristics, jint width, jint height) {
++        const CameraMetadata& characteristics, const CameraMetadata& result, jint width, jint height) {
+     if (width <= 0) {
+         jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException", \
+                         "Image width %d is invalid", width);
+@@ -891,7 +894,7 @@ static bool validateDngHeader(JNIEnv* env, sp<TiffWriter> writer,
+         return false;
+     }
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, static_cast<uint32_t>(width),
++            isMaximumResolutionModeImage(characteristics, result, static_cast<uint32_t>(width),
+                                          static_cast<uint32_t>(height), writer, env);
+ 
+     camera_metadata_ro_entry preCorrectionEntry = characteristics.find(
+@@ -1301,7 +1304,7 @@ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t image
+     uint8_t colorFilter = 0;
+     bool isBayer = true;
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, imageWidth, imageHeight, writer, env);
++            isMaximumResolutionModeImage(characteristics, results, imageWidth, imageHeight, writer, env);
+     {
+         // Check dimensions
+         camera_metadata_entry entry = characteristics.find(
+@@ -2486,7 +2489,8 @@ static void DngCreator_nativeWriteImage(JNIEnv* env, jobject thiz, jobject outSt
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 
+@@ -2597,7 +2601,8 @@ static void DngCreator_nativeWriteInputStream(JNIEnv* env, jobject thiz, jobject
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 
+diff --git a/core/jni/android_media_ImageReader.cpp b/core/jni/android_media_ImageReader.cpp
+index 1a84de9b8c4b0226aeb5b0887980c042810fdf40..c573ddb065097b9d26d8b9054e2858d1329bc659 100644
+--- a/core/jni/android_media_ImageReader.cpp
++++ b/core/jni/android_media_ImageReader.cpp
+@@ -19,6 +19,7 @@
+ #define LOG_TAG "ImageReader_JNI"
+ #define ATRACE_TAG ATRACE_TAG_CAMERA
+ 
++#include <android-base/scopeguard.h>
+ #include <android/hardware_buffer_jni.h>
+ #include <android_runtime/AndroidRuntime.h>
+ #include <android_runtime/android_graphics_GraphicBuffer.h>
+@@ -755,14 +756,14 @@ static jobject ImageReader_getSurface(JNIEnv* env, jobject thiz)
+ }
+ #endif
+ 
+-static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
++static BufferItem* Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         uint64_t ndkReaderUsage) {
+     ALOGV("%s", __FUNCTION__);
+     BufferItem* buffer = Image_getBufferItem(env, thiz);
+     if (buffer == NULL) {
+         jniThrowException(env, "java/lang/IllegalStateException",
+                 "Image is not initialized");
+-        return;
++        return nullptr;
+     }
+ 
+     uint32_t lockUsage;
+@@ -779,7 +780,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         jniThrowExceptionFmt(env, "java/lang/RuntimeException",
+                 "lock buffer failed for format 0x%x",
+                 buffer->mGraphicBuffer->getPixelFormat());
+-        return;
++        return nullptr;
+     }
+ 
+     // Carry over some fields from BufferItem.
+@@ -793,6 +794,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+     ALOGV("%s: Successfully locked the image", __FUNCTION__);
+     // crop, transform, scalingMode, timestamp, and frameNumber should be set by producer,
+     // and we don't set them here.
++    return buffer;
+ }
+ 
+ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+@@ -806,6 +808,12 @@ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+                              "Pixel format: 0x%x is unsupported", buffer->flexFormat);
+         return false;
+     }
++    if (*base == nullptr && *size != 0) {
++        jniThrowExceptionFmt(env, "java/lang/UnsupportedOperationException",
++                             "No CPU mapping for image plane %d (format 0x%x)", idx,
++                             buffer->flexFormat);
++        return false;
++    }
+     return true;
+ }
+ 
+@@ -915,10 +923,11 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+ 
+     jobjectArray surfacePlanes = env->NewObjectArray(numPlanes, gSurfacePlaneClassInfo.clazz,
+             /*initial_element*/NULL);
+-    if (surfacePlanes == NULL) {
+-        jniThrowRuntimeException(env, "Failed to create SurfacePlane arrays,"
+-                " probably out of memory");
+-        return NULL;
++    if (surfacePlanes == nullptr) {
++        if (!env->ExceptionCheck()) {
++            jniThrowRuntimeException(env, "Failed to allocate SurfacePlane array");
++        }
++        return nullptr;
+     }
+     if (isFormatOpaque(halReaderFormat)) {
+         // Return 0 element surface array.
+@@ -926,10 +935,14 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+     }
+ 
+     LockedImage lockedImg = LockedImage();
+-    Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
+-    if (env->ExceptionCheck()) {
+-        return NULL;
+-    }
++    BufferItem* buffer = Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
++    if (buffer == nullptr) return nullptr;
++
++    // Java takes ownership of the lock only after nativeCreatePlanes returns its array.
++    auto unlockOnError = android::base::make_scope_guard([buffer] {
++        status_t status = buffer->mGraphicBuffer->unlock();
++        ALOGE_IF(status != OK, "Could not unlock image after plane setup failed: %d", status);
++    });
+     // Create all SurfacePlanes
+     for (int i = 0; i < numPlanes; i++) {
+         if (!Image_getLockedImageInfo(env, &lockedImg, i, halReaderFormat,
+@@ -937,18 +950,29 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+             return NULL;
+         }
+         byteBuffer = env->NewDirectByteBuffer(pData, dataSize);
+-        if ((byteBuffer == NULL) && (env->ExceptionCheck() == false)) {
+-            jniThrowException(env, "java/lang/IllegalStateException",
+-                    "Failed to allocate ByteBuffer");
+-            return NULL;
++        if (byteBuffer == nullptr) {
++            if (!env->ExceptionCheck()) {
++                jniThrowException(env, "java/lang/IllegalStateException",
++                                  "Failed to allocate ByteBuffer");
++            }
++            return nullptr;
+         }
+ 
+         // Finally, create this SurfacePlane.
+         jobject surfacePlane = env->NewObject(gSurfacePlaneClassInfo.clazz,
+                     gSurfacePlaneClassInfo.ctor, thiz, rowStride, pixelStride, byteBuffer);
++        if (surfacePlane == nullptr) {
++            if (!env->ExceptionCheck()) {
++                jniThrowException(env, "java/lang/IllegalStateException",
++                                  "Failed to allocate SurfacePlane");
++            }
++            return nullptr;
++        }
+         env->SetObjectArrayElement(surfacePlanes, i, surfacePlane);
++        if (env->ExceptionCheck()) return nullptr;
+     }
+ 
++    unlockOnError.Disable();
+     return surfacePlanes;
+ }
+ 
+diff --git a/libs/hostgraphics/include/ui/GraphicBuffer.h b/libs/hostgraphics/include/ui/GraphicBuffer.h
+index cda45e4660ca7a7045a3bc571759e323b2b9efb4..fade1772ade82f814075775e695b7a31924a76fe 100644
+--- a/libs/hostgraphics/include/ui/GraphicBuffer.h
++++ b/libs/hostgraphics/include/ui/GraphicBuffer.h
+@@ -71,6 +71,10 @@ public:
+         return OK;
+     }
+ 
++    status_t unlock() {
++        return unlockAsync(nullptr);
++    }
++
+     status_t unlockAsync(int* fenceFd) {
+         return OK;
+     }
+diff --git a/libs/hwui/FrameInfo.cpp b/libs/hwui/FrameInfo.cpp
+index e55460383af9988aa99e4bdc08a71bcef58a1517..d59e6803e9fa4804215e2e1905d7f0c4ea8e3049 100644
+--- a/libs/hwui/FrameInfo.cpp
++++ b/libs/hwui/FrameInfo.cpp
+@@ -55,6 +55,9 @@ static_assert(static_cast<int>(FrameInfoIndex::NumIndexes) == 25,
+ 
+ void FrameInfo::importUiThreadInfo(const int64_t* info) {
+     memcpy(mFrameInfo.data(), info, UI_THREAD_FRAME_INFO_SIZE * sizeof(int64_t));
++    // The slot can still contain the previous frame's presentation timestamp.
++    // CanvasContext fills this field several frames after the UI data arrives.
++    set(FrameInfoIndex::DisplayPresentTime) = 0;
+     mSkippedFrameReason.reset();
+ }
+ 
+diff --git a/libs/hwui/tests/unit/JankTrackerTests.cpp b/libs/hwui/tests/unit/JankTrackerTests.cpp
+index 08718c959150f38695d0ee2b0d63dc11a0e2e49d..e2893bd4cc5a10cdd7697281fbc8f96ea969d612 100644
+--- a/libs/hwui/tests/unit/JankTrackerTests.cpp
++++ b/libs/hwui/tests/unit/JankTrackerTests.cpp
+@@ -29,6 +29,25 @@ public:
+     void notify(const FrameInfoBuffer&) override {}
+ };
+ 
++TEST(JankTracker, reusedFrameWaitsForItsOwnPresentTime) {
++    RingBuffer<FrameInfo, 120> frames;
++    FrameInfoBuffer ui{};
++    auto& first = frames.next();
++    first.importUiThreadInfo(ui.data());
++    first.set(FrameInfoIndex::DisplayPresentTime) = 123456789;
++    for (int i = 1; i < 120; i++) {
++        frames.next().importUiThreadInfo(ui.data());
++    }
++    auto& reused = frames.next();
++    ASSERT_EQ(&first, &reused);
++    ui[static_cast<size_t>(FrameInfoIndex::FrameTimelineVsyncId)] = 121;
++    reused.importUiThreadInfo(ui.data());
++    EXPECT_EQ(121, reused.get(FrameInfoIndex::FrameTimelineVsyncId));
++    EXPECT_EQ(0, reused.get(FrameInfoIndex::DisplayPresentTime));
++    reused.set(FrameInfoIndex::DisplayPresentTime) = 223456789;
++    EXPECT_EQ(223456789, reused.get(FrameInfoIndex::DisplayPresentTime));
++}
++
+ TEST(JankTracker, noJank) {
+     std::mutex mutex;
+     ProfileDataContainer container(mutex);
+diff --git a/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java b/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java
+index 950b640a9ff13bd56a4747e03cc25d926b83acc1..529adfabd80ea061f48c5fa0c697022a3980c8a7 100644
+--- a/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java
++++ b/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java
+@@ -174,22 +174,28 @@ public class CompanionAssociationActivity extends FragmentActivity implements
+     @Override
+     public void onCreate(Bundle savedInstanceState) {
+         final Intent intent = getIntent();
+-        mRequest = intent.getParcelableExtra(EXTRA_ASSOCIATION_REQUEST, AssociationRequest.class);
+-        mAppCallback = IAssociationRequestCallback.Stub.asInterface(
+-                intent.getExtras().getBinder(EXTRA_APPLICATION_CALLBACK));
+-        mCdmServiceReceiver = intent.getParcelableExtra(EXTRA_RESULT_RECEIVER,
+-                ResultReceiver.class);
+-
+-        requireNonNull(mRequest);
+-        requireNonNull(mAppCallback);
+-        requireNonNull(mCdmServiceReceiver);
+-
+-        boolean forceCancelDialog = getIntent().getBooleanExtra(EXTRA_FORCE_CANCEL_CONFIRMATION,
+-                false);
+-        // Must handle the force cancel request in onNewIntent.
+-        if (forceCancelDialog) {
+-            Slog.i(TAG, "The confirmation does not exist, skipping the cancel request");
++        // A cancellation PendingIntent has only the force-cancel flag. If the
++        // dialog has already gone away it starts a new activity instead of
++        // reaching onNewIntent(). There is no request or callback to cancel.
++        final boolean cancelOnly = intent.getBooleanExtra(EXTRA_FORCE_CANCEL_CONFIRMATION, false);
++        final Bundle extras = intent.getExtras();
++        if (!cancelOnly && extras != null) {
++            mRequest = intent.getParcelableExtra(EXTRA_ASSOCIATION_REQUEST, AssociationRequest.class);
++            mAppCallback = IAssociationRequestCallback.Stub.asInterface(
++                    extras.getBinder(EXTRA_APPLICATION_CALLBACK));
++            mCdmServiceReceiver = intent.getParcelableExtra(EXTRA_RESULT_RECEIVER,
++                    ResultReceiver.class);
++        }
++        if (cancelOnly || mRequest == null || mAppCallback == null || mCdmServiceReceiver == null) {
++            // Prevent onDestroy() from sending a second cancellation via a missing callback.
++            mCancelled = true;
++            super.onCreate(savedInstanceState);
++            if (!cancelOnly) {
++                Slog.w(TAG, "Incomplete association request");
++            }
++            setResult(RESULT_CANCELED);
+             finish();
++            return;
+         }
+ 
+         super.onCreate(savedInstanceState);
+@@ -199,6 +205,9 @@ public class CompanionAssociationActivity extends FragmentActivity implements
+     @Override
+     protected void onStart() {
+         super.onStart();
++        if (mCancelled) {
++            return;
++        }
+ 
+         // Start discovery services if needed.
+         if (!mRequest.isSelfManaged()) {
+diff --git a/core/java/android/view/FrameQueueRecovery.java b/core/java/android/view/FrameQueueRecovery.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..83082981da07829492d626430139bc6348792ff8
+--- /dev/null
++++ b/core/java/android/view/FrameQueueRecovery.java
+@@ -0,0 +1,179 @@
++// SPDX-License-Identifier: Apache-2.0
++// Pong, Szmazwidi and Codex.
++package android.view;
++
++import android.hardware.SyncFence;
++import android.os.Handler;
++
++/** UI thread only. A single focused, continuously redrawing surface owns this state. */
++final class FrameQueueRecovery {
++    private static final long COOLDOWN_NS = 500_000_000L;
++    private static final long WINDOW_NS = 5_000_000_000L;
++    private final long[] mLastCorrections = new long[4];
++    private long mLastEligible120;
++    private long mLastSlow120;
++    private boolean mUiHold120;
++    private int mNext;
++    private long mAfter;
++    private int mGeneration;
++    private long mPeriod;
++    private long mLastId;
++    private long mLastTarget;
++    private long mLastPresent;
++    private long mLastExpected;
++    private long mLastSample;
++    private int mCountdown;
++    private int mCount;
++
++    void reset() {
++        // Keep the rate limit across refresh switches, idle and focus changes.
++        mGeneration++;
++        mUiHold120 = false;
++        mLastId = mLastTarget = mLastSample = 0;
++        mLastPresent = mLastExpected = 0;
++        mCountdown = 7;
++        mCount = 0;
++    }
++
++    // The UI blocks at syncAndDrawFrame. A single sync-dominated traversal
++    // need not mean the producer is too slow. Start a fresh set of fence
++    // samples, but keep all existing cooldowns and rate limits in force.
++    void traversalFinished(long start, long syncStart, long syncEnd, long end) {
++        if (mPeriod <= 0 || end - start < mPeriod) return;
++        final boolean eligible120 = mPeriod == 8_333_333L && mLastId > 0;
++        // A genuine UI overrun already suspended probing. Only one mixed
++        // overrun in the middle of that hold can reuse its original expiry.
++        // reset() consumes this allowance and drops all pending fence samples.
++        final long lastId = mLastId;
++        final long lastTarget = mLastTarget;
++        final boolean insideUiHold = mUiHold120 && end - mLastSlow120 >= COOLDOWN_NS
++                && mAfter - end >= COOLDOWN_NS;
++        reset();
++        if (eligible120) {
++            final boolean isolated = mLastSlow120 == 0 || end - mLastSlow120 >= WINDOW_NS;
++            mLastSlow120 = end;
++            if (start > 0 && start <= syncStart && syncStart < syncEnd && syncEnd <= end) {
++                final long sync = syncEnd - syncStart;
++                final long outside = (syncStart - start) + (end - syncEnd);
++                if (outside < mPeriod && sync > outside && isolated) return;
++                if (insideUiHold && outside <= mPeriod * 3 / 4
++                        && end - start < mPeriod * 3 / 2) {
++                    return;
++                }
++                // A second mixed overrun, unknown timing or sustained UI work
++                // still restarts the full hold. Only real UI work can arm it.
++                mUiHold120 = outside >= mPeriod;
++                if (mUiHold120) {
++                    // Retain the cadence anchor, never the fence generation.
++                    // Otherwise the next continuous defer compares against zero
++                    // and clears the allowance as if the surface had changed.
++                    mLastId = lastId;
++                    mLastTarget = lastTarget;
++                }
++            }
++        }
++        mAfter = Math.max(mAfter, end + 2_000_000_000L);
++    }
++
++    private void sample(int generation, long id, long target, long present, long now) {
++        if (generation != mGeneration || id <= mLastSample || id > mLastId) return;
++        mLastSample = id;
++        final long lag = present - target;
++        // Only a single extra period was qualified. Deeper queues must not
++        // cause consecutive skips or be mistaken for an ordinary late frame.
++        if (present <= 0 || present > now || now - present > 2 * mPeriod
++                || target <= mLastExpected || target < mAfter
++                || lag < mPeriod * 5 / 6 || lag > mPeriod * 7 / 6) {
++            mCount = 0;
++            mCountdown = 18;
++            return;
++        }
++        final long elapsed = target - mLastExpected;
++        if (elapsed < 4 * mPeriod || elapsed > 12 * mPeriod
++                || Math.abs(present - mLastPresent - elapsed) > mPeriod / 5) {
++            mCount = 0;
++        }
++        mLastExpected = target;
++        mLastPresent = present;
++        mCount++;
++    }
++
++    // Never block a Binder, render or main thread. The completion callback can be
++    // earlier than scanout. Check the owned duplicate once, one display period later.
++    private void observe(AttachedSurfaceControl root, Handler handler, long id, long target) {
++        final int generation = mGeneration;
++        final long delayMs = (mPeriod + 999_999) / 1_000_000;
++        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
++            t.addTransactionCompletedListener(Runnable::run, stats -> {
++                final SyncFence fence = stats.getPresentFence();
++                if (!handler.postDelayed(() -> {
++                    try (fence) {
++                        sample(generation, id, target, fence.getSignalTime(), System.nanoTime());
++                    }
++                }, delayMs)) {
++                    fence.close();
++                }
++            });
++            if (!root.applyTransactionOnDraw(t)) reset();
++        }
++    }
++
++    boolean defer(AttachedSurfaceControl root, Handler handler, long id, long target,
++            long interval, boolean input) {
++        final long period;
++        if (Math.abs(interval - 16_666_667L) < 160_000L) {
++            period = 16_666_667L;
++        } else if (Math.abs(interval - 8_333_333L) < 80_000L) {
++            period = 8_333_333L;
++        } else {
++            reset();
++            return false;
++        }
++        if (id <= 0 || target <= 0 || root == null) {
++            reset();
++            return false;
++        }
++        if (mPeriod != period || id <= mLastId
++                || Math.abs(target - mLastTarget - period) > period / 6) {
++            reset();
++        }
++        mPeriod = period;
++        mLastId = id;
++        mLastTarget = target;
++        final long now = System.nanoTime();
++        if (period == 8_333_333L) {
++            if (now - mLastEligible120 >= COOLDOWN_NS) {
++                mLastSlow120 = 0;
++                mUiHold120 = false;
++            }
++            mLastEligible120 = now;
++        }
++        if (now < mAfter || target < now || target - now > 4 * period) {
++            mCount = 0;
++            return false;
++        }
++        if (mCount >= 3) {
++            boolean recover = !input && now >= mLastPresent
++                    && now - mLastPresent < 3 * period
++                    && target - mLastExpected <= 10 * period
++                    && (mLastCorrections[mNext] == 0
++                            || now - mLastCorrections[mNext] >= WINDOW_NS);
++            mCount = 0;
++            if (recover) {
++                mLastCorrections[mNext] = now;
++                mNext = (mNext + 1) % mLastCorrections.length;
++                mAfter = now + COOLDOWN_NS;
++                if (android.os.Trace.isEnabled()) {
++                    android.os.Trace.setCounter("PongFrameDeferredVsync", id);
++                }
++                reset();
++                return true;
++            }
++        }
++        if (--mCountdown <= 0) {
++            mCountdown = 7;
++            observe(root, handler, id, target);
++        }
++        return false;
++    }
++}

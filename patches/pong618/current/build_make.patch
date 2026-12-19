@@ -1,0 +1,14 @@
+diff --git a/tools/releasetools/sign_target_files_apks.py b/tools/releasetools/sign_target_files_apks.py
+index 32e3208ae4603f78ecb433f9f5fa7c9dbc9251f2..1d8e15426d7ba045ae40a8c4371dc794230baf1d 100755
+--- a/tools/releasetools/sign_target_files_apks.py
++++ b/tools/releasetools/sign_target_files_apks.py
+@@ -2033,7 +2033,8 @@ def main(argv):
+   apk_keys = GetApkCerts(apk_keys_info)
+ 
+   apex_keys_info = ReadApexKeysInfo(input_zip)
+-  apex_keys = GetApexKeys(apex_keys_info, apk_keys)
++  # Container certificates use -d/-k key paths, not the APK filename index.
++  apex_keys = GetApexKeys(apex_keys_info, OPTIONS.key_map)
+ 
+   # TODO(xunchang) check for the apks inside the apex files, and abort early if
+   # the keys are not available.

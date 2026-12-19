@@ -1,0 +1,20 @@
+diff --git a/src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java b/src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java
+index 264d8bc00befc40e81908fe714b10d4ad82643e9..7108cacdcae6318002a3e5c66b7e691e2baa7b65 100644
+--- a/src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java
++++ b/src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java
+@@ -150,8 +150,14 @@ public class WorkspaceItemSpaceFinder {
+         if (!found) {
+             // Still no position found. Add a new screen to the end.
+             screenId = mModel.getModelDbController().getNewScreenId();
++            // The database cannot see pages created earlier in this uncommitted batch.
++            // Allocate past the last in-memory page and respect the caller's exclusions.
++            screenId = Math.max(screenId, screenItems.keyAt(screenItems.size() - 1) + 1);
++            while (excludedScreens.contains(screenId)) {
++                screenId++;
++            }
+ 
+-            // If we still can't find an empty space, then God help us all!!!
++            // Even a new page cannot hold an item larger than the grid.
+             if (!findNextAvailableIconSpaceInScreen(
+                     screenItems.get(screenId), startingFromCellX, startingFromCellY, spanX, spanY,
+                     cellXY)) {
