@@ -1,4 +1,29 @@
-# Nothing Phone (2) — Pong
+# Pong · Android 17 / LineageOS 24.0 · Linux 6.18.66
+
+This development tree consolidates work by Szmazwidi, OpenAI Codex and
+the original contributors below. It selects the Goodix195 bank. The source
+snapshot does not distribute firmware, device images, keys or proprietary
+libraries. The earlier DerpFest manifests below describe historical builds.
+
+| Component | Source |
+| --- | --- |
+| Common kernel with PROBE174 and PM177 | [kernel](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/18f955e30e11583caa2934b5756e1e9b9312465b) |
+| Panel and Goodix on NXP175 | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/292d4cb25bb85de500d5a3edac6eb505c37cefbf) |
+| Current Android changes | [patch list and base revisions](patches/pong618/README.md) |
+| Older variants and alternatives | [archive](patches/pong618/archive) |
+
+Build 245 booted after one incremental update from 242 without a data
+wipe. All 13 target image hashes matched after merge on the lab phone.
+The repository snapshot was checked against source files. A clean rebuild
+of these three Git tips has not been qualified.
+
+**Known issues.** The panel can reset during boot. The Dolby service
+registers, but AC-3 can stall at MediaCodec start and keep a CPU busy.
+Avoid using the experimental decoder on build 245. The isolated follow-up
+still fails channel separation. This is a development snapshot.
+
+## Historical integrations and credits
+
 
 ## Pong 6.18.66 torch integration
 
