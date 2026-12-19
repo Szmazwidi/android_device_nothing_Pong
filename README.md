@@ -8,7 +8,7 @@ libraries. The earlier DerpFest manifests below describe historical builds.
 | Component | Source |
 | --- | --- |
 | Common kernel with PROBE174 and PM177 | [kernel](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/18f955e30e11583caa2934b5756e1e9b9312465b) |
-| Panel and Goodix on NXP175 | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/292d4cb25bb85de500d5a3edac6eb505c37cefbf) |
+| PANEL178, Goodix and the R7 module inputs | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/baf7c477e97d170872e828e24780f502be3b4940) |
 | Current Android changes | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
 
