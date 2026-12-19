@@ -1,0 +1,60 @@
+# Pong source changes
+
+Check out the indicated base commit inside each Android project. Inspect
+the matching file in current/ and run git apply --check before applying
+it. For the BootControl mailbox use git am on a clean checkout to keep
+its author. Vendor metadata expects the matching device inputs. Use only
+files you are entitled to use. The device changes are already in this tree.
+
+The [index](index.json) contains SHA-256 digests of the patches and each
+replayed file. Replay of the current set was checked against the working
+sources. Some changes are tests or host tools. Individual archive entries
+can overlap, supersede each other or have failed on hardware. Never apply
+the archive as a series. Published historical branch tips are retained
+by commit or under archive/ tags.
+
+| Project | Base | Files |
+| --- | --- | ---: |
+| [bootable/recovery](current/bootable_recovery.patch) | 1cdebe4061372e9abb5dc738002ad6c707f7c534 | 10 |
+| [build/make](current/build_make.patch) | 90d006387398ae6899145e6531a304500cfa0f70 | 1 |
+| [frameworks/av](current/frameworks_av.patch) | ae8bda2e78587e102674a90c4f473c5653c863dd | 9 |
+| [frameworks/base](current/frameworks_base.patch) | d544295f8ee9eaf83fb3dbc32aee11d496712b9b | 9 |
+| [frameworks/native](current/frameworks_native.patch) | 2366c0f273df2d37a667e96c1c267d3459bf4568 | 4 |
+| [hardware/dolby](current/hardware_dolby.patch) | 0bae4ceb87b2d3ff0bf66c592b964c0380d1c99a | 2 |
+| [hardware/google/pixel](current/hardware_google_pixel.patch) | 8bd3c71cf2be40cfbe8f5a4b9bf5574ee9fbc624 | 3 |
+| [hardware/lineage/interfaces](current/hardware_lineage_interfaces.patch) | 35a8a23815eb3fdca81714208211ed6bd133c1ea | 15 |
+| [hardware/qcom-caf/bootctrl](current/hardware_qcom-caf_bootctrl.mbox) | 25092672e644459db328b43fd1c7c57cbff65c91 | 1 |
+| [lineage-sdk](current/lineage-sdk.patch) | 501bc2129ccd4091a0c65545212ec857ef38d722 | 1 |
+| [packages/apps/Aperture](current/packages_apps_Aperture.patch) | 4114d9387aae5509534bee29776edbc934c64c24 | 18 |
+| [packages/apps/Launcher3](current/packages_apps_Launcher3.patch) | b6d85347b5b85780265aca1d0044988a5f9d13dd | 1 |
+| [system/core](current/system_core.patch) | 65d661b1a536701e8b118be4e9728d7b5ca727c9 | 2 |
+| [system/extras](current/system_extras.patch) | 378b92d7f4511cb3f23a34fecc694b9704530374 | 1 |
+| [system/fs/fs_mgr](current/system_fs_fs_mgr.patch) | b1dd5c6ccee0aa3019020925204ed72942a822be | 3 |
+| [system/media](current/system_media.patch) | f150131cfd6d8dacecf86a3e0cded02d249296a4 | 2 |
+| [vendor/nothing/Pong](current/vendor_nothing_Pong-metadata.patch) | a3ad1dc26bdba7438b7251678e4fd2e26214b50c | 3 |
+| [vendor/qcom/opensource/healthd-ext](current/vendor_qcom_opensource_healthd-ext.patch) | 9bdd090e6b5797d339e96b060c03412f36993554 | 1 |
+
+## Provenance and limits
+
+- Ghosuto contributed the prime frequency, ADPF and uclamp priority
+  changes. The first two commits are parents of this tree. The third
+  is an unchanged import from 562032c12b8012709f0536e000d8b86f41e73957.
+  Local adaptations use 8095077abe0fb897766d7a8fc234f6783404c527 and the
+  Cape include at 2d6fe8ec25b1ed983473affcc75a6e34d139a06f as references.
+- The camera extraction changes adapt
+  [paulblazer15's implementation](https://github.com/paulblazer15/device_nothing_Pong/commit/a4400b42b1bae22b0b2436bc832efbf137061489).
+  CameraX source changes retain the AOSP notice and local adaptation notes.
+- The Dolby service is based on the source integration by
+  [inferno0230](https://github.com/sony-nagara/proprietary_vendor_sony_extras/commit/44f946198589ea620792c6f95f4f25955d3c5362).
+  Compare [sreelekshman's source wrapper](https://github.com/sreelekshman/hardware_dolby/commit/ec355861d91ade78e8126d586445c06a73c7dcb0).
+- The separate [Dolby dependency trial](archive/B01/lineage-246/dolby-link-246.patch)
+  and [output-only preparation tool](lab/dolby-foundation.py) are outside
+  the installed set. Run the latter with Python 3 from an Android checkout
+  and pass --out with a new path outside that checkout. It requires the
+  exact original inputs. The metadata patch describes the corresponding
+  dependencies. See the [analogous v33 change](https://github.com/GADGETN1K/android_device_realme_RMX3511/commit/32cbe8b31435050312c9a3d63227406d699a9fe9).
+  Both AC-3 and E-AC-3 completed in an isolated store, but the stereo
+  separation test failed. The public playback path remains unqualified.
+- Archive mailboxes retain upstream author and sign-off fields. Plain
+  diffs retain the original file notices where present. Some historical
+  inputs lack author metadata. Packaging does not reassign authorship.

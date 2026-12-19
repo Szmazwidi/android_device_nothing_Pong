@@ -1,0 +1,2237 @@
+{
+  "archive": {
+    "archive/B00/powiazane/b14-integration-20261201-163612/toybox-arm64-170054/0001-toybox-pkill-consume-signal.patch": {
+      "aliases": [
+        "archive/B00/powiazane/b14-integration-20261201-163612/toybox-pkill-fix-165629/0001-toybox-pkill-consume-signal.patch",
+        "archive/B01/powiazane/b14-integration-20261201-163612/toybox-arm64-170054/0001-toybox-pkill-consume-signal.patch",
+        "archive/B01/powiazane/b14-integration-20261201-163612/toybox-pkill-fix-165629/0001-toybox-pkill-consume-signal.patch",
+        "archive/B14/zachowane/b14-integration-20261201-163612/toybox-arm64-170054/0001-toybox-pkill-consume-signal.patch",
+        "archive/B14/zachowane/b14-integration-20261201-163612/toybox-pkill-fix-165629/0001-toybox-pkill-consume-signal.patch"
+      ],
+      "sha256": "160ef8424396cf4c3cdfba1312bbe71576640a75a2e9ba6c4a4a2292024bfde3",
+      "targets": [
+        "toys/posix/ps.c"
+      ]
+    },
+    "archive/B01-liblp-device-size-test.patch": {
+      "aliases": [],
+      "sha256": "35b57f564f01d1354d1ae10f68c5e18e2809e063c44b02fc6f9523bf5b0b98d0",
+      "targets": [
+        "liblp/builder_test.cpp"
+      ]
+    },
+    "archive/B01-liblp-extra-metadata-slot.patch": {
+      "aliases": [],
+      "sha256": "9fff1767d0c772d48de1a1c3d6038eabe75c13d20f75b44fcc46b810b0a566b4",
+      "targets": [
+        "liblp/reader.cpp",
+        "liblp/writer_test.cpp"
+      ]
+    },
+    "archive/B01-lpunpack-short-options.patch": {
+      "aliases": [],
+      "sha256": "3628000908031ccdc97d7f23ee36bb3d1e82131ad44089c6cd6abfbf51e2eb8f",
+      "targets": [
+        "partition_tools/lpunpack.cc"
+      ]
+    },
+    "archive/B01-pong-bootctrl-ufs-bsg-220.patch": {
+      "aliases": [
+        "archive/B01/lineage-217/lineage-bootctrl-bsg.patch"
+      ],
+      "sha256": "05b5c2f991889d960cbd6754fa7a401e958af5e133a4c9f3e96a0729f838e97d",
+      "targets": [
+        "gpt-utils/gpt-utils.cpp"
+      ]
+    },
+    "archive/B01/lineage-202/late-panel.patch": {
+      "aliases": [],
+      "sha256": "d49fe41d0b4de6bb735b5022adcea791982416110ea50b7a6be42221bb595a56",
+      "targets": [
+        "minui/graphics.h",
+        "minui/graphics_drm.h",
+        "minui/graphics_drm.cpp",
+        "minui/include/minui/minui.h",
+        "minui/graphics.cpp",
+        "recovery_ui/screen_ui.cpp"
+      ]
+    },
+    "archive/B01/lineage-228/hwui-present.patch": {
+      "aliases": [],
+      "sha256": "de4bf37ff5ce22cccc3be3dc395b2cfd9a67be0e2913a21f375d3047938e7c99",
+      "targets": [
+        "libs/hwui/FrameInfo.cpp",
+        "libs/hwui/tests/unit/JankTrackerTests.cpp"
+      ]
+    },
+    "archive/B01/lineage-236/cadence-236.patch": {
+      "aliases": [],
+      "sha256": "4551286cb86d5568a17770ba30ce54ace9ce47e1cec0ed28b1ad92ca09956852",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B01/lineage-236/quiet-236.patch": {
+      "aliases": [],
+      "sha256": "afb92ee44a72a5c612085377bf7fa331410db9789f522450ccfa7252c5074171",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B01/lineage-243/dolby-c2-243.patch": {
+      "aliases": [],
+      "sha256": "c49bdd5acaf1dd29cdc4d3fd0aee2b46cb8531b264edc2fad5bb1f3bad340a81",
+      "targets": [
+        "Android.bp",
+        "c2/service.cpp"
+      ]
+    },
+    "archive/B01/lineage-246/dolby-link-246.patch": {
+      "aliases": [],
+      "sha256": "257e3592303e57ab5f0882ca5de6cabf8bfbd24203c95cfff4faa257fe4dbea9",
+      "targets": [
+        "Android.bp"
+      ]
+    },
+    "archive/B02-cameraservice-checked-torch.patch": {
+      "aliases": [],
+      "sha256": "6a578859dec15800a7cb5aaac9127c35753c30a1f0cc7f38bbd9896dd568c988",
+      "targets": [
+        "services/camera/libcameraservice/common/CameraProviderExtension.cpp",
+        "services/camera/libcameraservice/common/CameraProviderExtension.h",
+        "services/camera/libcameraservice/common/CameraProviderManager.cpp"
+      ]
+    },
+    "archive/B02-deferred-supplier-probe.patch": {
+      "aliases": [],
+      "sha256": "30b22606b8614cdeda8962d2fa51dd54c5c62077797a44a9f45806a0378f8d16",
+      "targets": [
+        "drivers/base/core.c"
+      ]
+    },
+    "archive/B02-icc-debugfs-client-61866.patch": {
+      "aliases": [],
+      "sha256": "91a3b6a920b63c5d47884e534c76d52ac09879b18eb1ecd86fc1f5909a6b1c24",
+      "targets": [
+        "drivers/interconnect/debugfs-client.c"
+      ]
+    },
+    "archive/B02-pong618-torch-route.patch": {
+      "aliases": [],
+      "sha256": "4fa936ac46ffbd9feaf17fd034cabc76b5e4f05846933f050a8584b92a01a565",
+      "targets": [
+        "configs/camera/Android.bp",
+        "init/ueventd.qcom.rc",
+        "sepolicy/vendor/cameraserver.te",
+        "sepolicy/vendor/file.te",
+        "sepolicy/vendor/genfs_contexts",
+        "configs/camera/CameraProviderExtension618.cpp",
+        "device.mk"
+      ]
+    },
+    "archive/B02-v12-wlan-pcie-irq-unwind.patch": {
+      "aliases": [],
+      "sha256": "e7b98d50841a6ee3cb77e4c8a89e5b7dad835eab355380ce56febd30edf7606f",
+      "targets": [
+        "qca-wifi-host-cmn/hif/src/pcie/if_pci.c"
+      ]
+    },
+    "archive/B02-v8-pmic-rx-r7.patch": {
+      "aliases": [],
+      "sha256": "c808af4adf9c9f62bef49bc289e9c0e8ebe01661c0466879b49201e108e210f0",
+      "targets": [
+        "drivers/soc/qcom/qti_pmic_glink.c"
+      ]
+    },
+    "archive/B02-vidc-dt-allocation-unwind.patch": {
+      "aliases": [],
+      "sha256": "77d389d66049ea24e1318913db2969eefe64637bc7bc5ac12bda1adc717570fd",
+      "targets": [
+        "devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_dt.c"
+      ]
+    },
+    "archive/B02/dmaheap-module-resume-641478a0fed8fa19/candidate-B02-v12-dmaheap-cma-prevalidate.patch": {
+      "aliases": [],
+      "sha256": "ef616489b3e4512a2d008937a4298a9b9e81f3aee9f28f528cb7e50d3eb0b88d",
+      "targets": [
+        "heaps269/heaps/qcom_dt_parser.c"
+      ]
+    },
+    "archive/B02/lineage-244/device-cape.patch": {
+      "aliases": [],
+      "sha256": "15870fc7976b8d7aac7a02f0c58412b155d0405500ba67f8bbf5225c6a49f816",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B02/lineage-244/vendor-cape.patch": {
+      "aliases": [],
+      "sha256": "5d9eedaf1feef1cb72029b1df1f10b88a920fca8dda683a42609e26cd6e2d963",
+      "targets": [
+        "proprietary/vendor/etc/media_codecs_cape.xml"
+      ]
+    },
+    "archive/B03-bt-en-arbitration.patch": {
+      "aliases": [],
+      "sha256": "4c0e60eb06353ca5474af8bf0c0b849621c1844c9ad2299ebe56d17f5d8bda6d",
+      "targets": [
+        "btCLS33/include/btpower.h",
+        "cnssCLS32/include/linux/btpower.h",
+        "btCLS33/pwr/btpower.c",
+        "cnssCLS32/drivers/net/wireless/cnss2/main.h",
+        "cnssCLS32/drivers/net/wireless/cnss2/power.c",
+        "cnssCLS32/drivers/net/wireless/cnss2/pci.c"
+      ]
+    },
+    "archive/B03-cnss-pci-bt-en-read.patch": {
+      "aliases": [],
+      "sha256": "a8cf3a6e2fc44d30ce6c5468df42758aef3810b9bfdc88e943b67549d94e5c6a",
+      "targets": [
+        "drivers/net/wireless/cnss2/pci.c"
+      ]
+    },
+    "archive/B03-radio-xo-unwind.patch": {
+      "aliases": [
+        "archive/B03/zachowane/b03-xo-unwind-20261204/0001-radio-error-paths.patch"
+      ],
+      "sha256": "c82f7f39fd4a0372718dd11f6bcf35ad597bcc9e5ce7a9dee162de7bb3e1b3fa",
+      "targets": [
+        "cnssCLS32/drivers/net/wireless/cnss2/power.c",
+        "btCLS33/pwr/btpower.c"
+      ]
+    },
+    "archive/B03/regulator-fix-chat-ljhjwq09/0001-btpower-regulator-errors.patch": {
+      "aliases": [],
+      "sha256": "5481e5256ea9fc689d996aab4ad739537fe8a79b6ba3899fbaf6212376b93229",
+      "targets": [
+        "pwr/btpower.c"
+      ]
+    },
+    "archive/B03/regulator-fix-chat-ljhjwq09/retention-resume/0002-btpower-restore-bt-retention.patch": {
+      "aliases": [],
+      "sha256": "85beb67bbce8e97f1112750cde593121e2d97d7df129e57cbb65f111abb6d7d3",
+      "targets": [
+        "pwr/btpower.c"
+      ]
+    },
+    "archive/B03/zachowane/b03-uart-trace-20261205/0001-pong-geni-uart-first-start-trace.patch": {
+      "aliases": [],
+      "sha256": "534b7ffa9d1f7ce453c21f7b101cb059a32679871a2aca9a451944fdfe36bd5d",
+      "targets": [
+        "drivers/tty/serial/msm_geni_serial.c",
+        "drivers/tty/serial/serial_trace.h"
+      ]
+    },
+    "archive/B03/zachowane/b03-xo-diagnostics-20261205/0001-radio-xo-log-results.patch": {
+      "aliases": [],
+      "sha256": "058a0b273ae996a539de8a3041b4450f6bfb1008230aef56a16451189cc84f86",
+      "targets": [
+        "btCLS33/pwr/btpower.c",
+        "cnssCLS32/drivers/net/wireless/cnss2/power.c"
+      ]
+    },
+    "archive/B04-B14-dsi-te-lifetime-61866.patch": {
+      "aliases": [],
+      "sha256": "9b383aa29a59b825412149e9b7ab27ef1dfc1947f6f351c910e61172b99f4952",
+      "targets": [
+        "display/msm/dsi/dsi_display.c"
+      ]
+    },
+    "archive/B04-panel-handoff-178.patch": {
+      "aliases": [],
+      "sha256": "843ce849c55ba6fdcf152923a0de5f7028a4cf669b93ee86d6c88da33829e25f",
+      "targets": [
+        "display/msm/sde/sde_encoder_phys_cmd.c",
+        "display/msm/dsi/dsi_ctrl.c",
+        "display/msm/dsi/dsi_display.c"
+      ]
+    },
+    "archive/B04-wrptr-retire-179.patch": {
+      "aliases": [],
+      "sha256": "068939f8b35f33b3298a32d38fbec8eca9e198f26fac664b413790aeb5d7c120",
+      "targets": [
+        "display/msm/sde/sde_encoder_phys_cmd.c",
+        "display/msm/sde/sde_connector.c",
+        "display/msm/sde/sde_connector.h"
+      ]
+    },
+    "archive/B04/archiwum/proby/B04-HAL-R2/hal-r2.patch": {
+      "aliases": [],
+      "sha256": "33d65e9d3d25a77e5970e8d10daf9a85a0a677ee9ca304901eb822b44e78be45",
+      "targets": [
+        "aidl/display/ltpo/LtpoControl.cpp",
+        "aidl/display/ltpo/LtpoControl.h"
+      ]
+    },
+    "archive/B04/archiwum/proby/b04-r3-diag/b04-r3-diagnostic.patch": {
+      "aliases": [],
+      "sha256": "d2563fd24d4dc626aea25f00f498bd5b05759b0f168e43d533f1153df49691c7",
+      "targets": [
+        "msm/dsi/dsi_display.c"
+      ]
+    },
+    "archive/B04/archiwum/proby/pong618-ltpo-B1/0002-ltpo-b1-dsi-transaction.patch": {
+      "aliases": [],
+      "sha256": "6364a1e87c0c030c4f1e42be717b966fcaced695e0ef55ed7e34dffa2444a8c5",
+      "targets": [
+        "dsi/nt_display.c",
+        "sde/sde_connector.c",
+        "sde/sde_connector.h",
+        "dsi/dsi_display.c",
+        "dsi/dsi_display.h",
+        "dsi/dsi_panel.c"
+      ]
+    },
+    "archive/B04/archiwum/proby/pong618-ltpo-B2/0003-ltpo-b2-owner-readback.patch": {
+      "aliases": [
+        "archive/B04/archiwum/proby/pong618-ltpo-B2-7hvid7fv/0003-ltpo-b2-owner-readback.patch"
+      ],
+      "sha256": "c8797a504ea297ba146b6ad192e90d3c2b8a156dead2e27f54ab9b69c76e72f9",
+      "targets": [
+        "dsi/dsi_display.c",
+        "dsi/dsi_display.h",
+        "dsi/dsi_panel.c",
+        "dsi/dsi_panel.h",
+        "dsi/nt_display.c",
+        "sde/sde_connector.c",
+        "sde/sde_connector.h"
+      ]
+    },
+    "archive/B04/archiwum/proby/pong618-ltpo-B3a/0004-ltpo-b3a-checked-dma.patch": {
+      "aliases": [
+        "archive/B04/archiwum/proby/pong618-ltpo-B3a-hgcdognp/0004-ltpo-b3a-checked-dma.patch"
+      ],
+      "sha256": "7ad33aad33d783fa6ecd0f816c5d12a9713ae93f69d037b3540874e8c3ebaa7b",
+      "targets": [
+        "msm/dsi/dsi_ctrl.c",
+        "msm/dsi/dsi_ctrl.h",
+        "msm/dsi/dsi_display.c"
+      ]
+    },
+    "archive/B04/archiwum/proby/pong618-ltpo-transport-A-48u8cz0y/0001-ltpo-sfm-transport.patch": {
+      "aliases": [],
+      "sha256": "d6efe8c86b3e8a3afa6f02d3c4d28c76e81fa51908f3956ac4eb55cdfe5c1cad",
+      "targets": [
+        "dsi/nt_display.c",
+        "sde/sde_connector.c",
+        "sde/sde_connector.h"
+      ]
+    },
+    "archive/B04/lineage-193/ChargingControl.patch": {
+      "aliases": [],
+      "sha256": "f1d49ab8b2c4d50d3bb7656746c13fee380c5261b770e7f122e2a2ff516db4b8",
+      "targets": [
+        "health/aidl/default/ChargingControl.cpp"
+      ]
+    },
+    "archive/B04/lineage-193/ChargingControlController.patch": {
+      "aliases": [],
+      "sha256": "25e72b7fdf2f1aa460ea37618409adabb8c05713e742897a14d8767745a9ecc8",
+      "targets": [
+        "lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java"
+      ]
+    },
+    "archive/B04/zachowane/pong618-ltpo-B3b/0005-ltpo-b3b-trial-lifecycle.patch": {
+      "aliases": [
+        "archive/B04/zachowane/pong618-ltpo-B3b-cn1m1gnq/0005-ltpo-b3b-trial-lifecycle.patch"
+      ],
+      "sha256": "eb6f200bbf06fe8e0d73feff401348b02b4780ee77eee9fe53926e979fe37d08",
+      "targets": [
+        "dsi/dsi_display.c",
+        "dsi/dsi_display.h",
+        "dsi/dsi_drm.c",
+        "dsi/dsi_panel.c",
+        "dsi/dsi_panel.h",
+        "dsi/nt_display.c",
+        "sde/sde_connector.c",
+        "sde/sde_connector.h"
+      ]
+    },
+    "archive/B04/zachowane/pong618-ltpo-B3c/0006-ltpo-b3c-dt-native-commit-gate.patch": {
+      "aliases": [
+        "archive/B04/zachowane/pong618-ltpo-B3c-t7m1j3m4/0006-ltpo-b3c-dt-native-commit-gate.patch"
+      ],
+      "sha256": "d0a33c721bbcff7fd4d8a94da473d4053160a71ddf2d52852688ab4871fded7e",
+      "targets": [
+        "dsi/dsi_display.c",
+        "msm_atomic.c",
+        "msm_drv.h",
+        "sde/sde_kms.c"
+      ]
+    },
+    "archive/B04/zachowane/pong618-ltpo-B3d/0007-ltpo-b3d-default-off.patch": {
+      "aliases": [
+        "archive/B04/zachowane/pong618-ltpo-B3d-8n3gkgdk/0007-ltpo-b3d-default-off.patch"
+      ],
+      "sha256": "1f92b1d2c6c0cf08ee1452769d74606249e1479394513853037100e2fe1780b2",
+      "targets": [
+        "dsi/dsi_display.c"
+      ]
+    },
+    "archive/B05/glyph-95/glyph-progress.patch": {
+      "aliases": [],
+      "sha256": "9a1f6ca2b32d97a88524ff7987edb24c567924427fe9e6388207498b72e0d736",
+      "targets": [
+        "src/co/aospa/glyph/Manager/AnimationManager.java",
+        "src/co/aospa/glyph/Manager/StatusManager.java",
+        "src/co/aospa/glyph/Services/NotificationService.java",
+        "src/co/aospa/glyph/Services/ProgressService.java",
+        "src/co/aospa/glyph/Services/ProgressTracker.java"
+      ]
+    },
+    "archive/B06-goodix-board-195.patch": {
+      "aliases": [],
+      "sha256": "5364936c952491d5d909dc33339c074e3aaf9abe926002075bfefa226d6185cf",
+      "targets": [
+        "BoardConfig.mk"
+      ]
+    },
+    "archive/B06-goodix-spi-wake-194.patch": {
+      "aliases": [],
+      "sha256": "e354844923acae46ae6ec30885efda1806f497ccd2957ecf797b91624b14c035",
+      "targets": [
+        "input381/goodix/goodix_ts_core.h",
+        "input381/goodix/goodix_brl_spi.c",
+        "input381/goodix/goodix_ts_core.c"
+      ]
+    },
+    "archive/B07-camera-metadata-alignment.patch": {
+      "aliases": [],
+      "sha256": "5e734ed20c10cc94d335da39cffefb5beb6023516ce42c71234d3ff04c3113d0",
+      "targets": [
+        "camera/src/camera_metadata.c"
+      ]
+    },
+    "archive/B07-camera-metadata-test-teardown.patch": {
+      "aliases": [],
+      "sha256": "03d9fb34884d9141d3b0b89da11261bf0674122b04a117648ba6f0b22912212b",
+      "targets": [
+        "camera/tests/camera_metadata_tests.cpp"
+      ]
+    },
+    "archive/B07-camera-metadata-zero-length.patch": {
+      "aliases": [],
+      "sha256": "c345698aacef3027b45f3c649b454b1c0bcf3817922311f2a965e3f1ffb34549",
+      "targets": [
+        "camera/src/camera_metadata.c"
+      ]
+    },
+    "archive/B07-camera-stop-closed-dump.patch": {
+      "aliases": [],
+      "sha256": "b3ecdeb80c8def4d3c2dd568f5023f90e2be5d4bfc5447eb7d1d07d591c208fb",
+      "targets": [
+        "services/camera/libcameraservice/common/CameraProviderManager.cpp"
+      ]
+    },
+    "archive/B07-camerax-pending-commit.patch": {
+      "aliases": [],
+      "sha256": "b0f19e12a16bcd54d8a82c1a4abde7989bdbebab1f1ea6db9d35d279dc05170b",
+      "targets": [
+        "camera/camera-core/src/main/java/androidx/camera/core/imagecapture/FileUtil.java"
+      ]
+    },
+    "archive/B07-dngcreator-capture-result.patch": {
+      "aliases": [],
+      "sha256": "a99cd57590a65f17fff25de96f99819ef343fc99182ad397d92875a8d0394f2e",
+      "targets": [
+        "core/jni/android_hardware_camera2_DngCreator.cpp"
+      ]
+    },
+    "archive/B07-hlg-core-61866.patch": {
+      "aliases": [],
+      "sha256": "ef2952478a735ad3173018ed7cdde4c5eee111b079df2b924bc0d3561dee9812",
+      "targets": [
+        "include/media/v4l2-dev.h",
+        "drivers/media/v4l2-core/v4l2-ioctl.c"
+      ]
+    },
+    "archive/B07-hlg-vidc-61866.patch": {
+      "aliases": [],
+      "sha256": "6bff799175c85acf938793e1e86c66f21176011956e9a8e7a93861a06a4586af",
+      "targets": [
+        "vidcCLS18/driver/vidc/src/msm_vidc_probe.c"
+      ]
+    },
+    "archive/B07-hostgraphics-unlock.patch": {
+      "aliases": [],
+      "sha256": "9860086b48b7eaf151d890368dd59a3f4eebd8da0558b26bb63992f9f99b356b",
+      "targets": [
+        "libs/hostgraphics/include/ui/GraphicBuffer.h"
+      ]
+    },
+    "archive/B07-lineage-camera-owner.patch": {
+      "aliases": [],
+      "sha256": "3d65235592fce46a441ec7c33fcbc7983856e84138465115abb11b1425b1aa40",
+      "targets": [
+        "services/camera/libcameraservice/Android.bp",
+        "services/camera/libcameraservice/common/Camera2ClientBase.cpp",
+        "services/camera/libcameraservice/common/CameraDeviceBase.h",
+        "services/camera/libcameraservice/device3/Camera3Device.cpp"
+      ]
+    },
+    "archive/B07-lineage-pong-camera-jni.patch": {
+      "aliases": [],
+      "sha256": "73d91d8d30d4674338c143a64050aa58860b9581663d7856e9a0bf1caba504cb",
+      "targets": [
+        "core/jni/android_hardware_camera2_DngCreator.cpp",
+        "core/jni/android_media_ImageReader.cpp",
+        "libs/hostgraphics/include/ui/GraphicBuffer.h"
+      ]
+    },
+    "archive/B07-lineage-pong-stagefright.patch": {
+      "aliases": [],
+      "sha256": "fbaca8d05831d805b970fca5258d327cd24d477ec3d9a7e6cb24f719f38c23cd",
+      "targets": [
+        "media/libstagefright/MPEG4Writer.cpp",
+        "media/libstagefright/MediaCodec.cpp"
+      ]
+    },
+    "archive/B07-lineage-reader-exceptions.patch": {
+      "aliases": [],
+      "sha256": "a4de6aceca0637f43ea6fbbb575ef45f8875c19d95d77874a3b65756c4cd443a",
+      "targets": [
+        "core/jni/android_media_ImageReader.cpp"
+      ]
+    },
+    "archive/B07-lineage-torch-device.patch": {
+      "aliases": [],
+      "sha256": "ec99e7ef97c02ea70cdfdef59c5eaae6ed8fa52da5085db4282f8ced3e1ee415",
+      "targets": [
+        "configs/camera/Android.bp",
+        "device.mk",
+        "init/ueventd.qcom.rc",
+        "sepolicy/vendor/cameraserver.te",
+        "sepolicy/vendor/file.te",
+        "sepolicy/vendor/genfs_contexts",
+        "configs/camera/CameraProviderExtension618.cpp"
+      ]
+    },
+    "archive/B07-lineage-torch-frameworks-av.patch": {
+      "aliases": [],
+      "sha256": "8ef2ad1091031a08a5eecd615bdef554647a8af1f663a1fa608e21f620828525",
+      "targets": [
+        "services/camera/libcameraservice/Android.bp",
+        "services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp",
+        "services/camera/libcameraservice/common/CameraProviderExtension.h"
+      ]
+    },
+    "archive/B07-qti-hevc-limited-vui.patch": {
+      "aliases": [],
+      "sha256": "8f3daeebc41f9a7b5eb6c27f996b978cc2f1144fd9930884bb215eeb0e971599",
+      "targets": [
+        "media/libstagefright/MediaCodec.cpp"
+      ]
+    },
+    "archive/B07-qti-hevc-output-range.patch": {
+      "aliases": [],
+      "sha256": "d83f7246e5a7987f14d8ea8401b0f81ebb131fb004f7f973650441156a7aa9dc",
+      "targets": [
+        "media/libstagefright/MediaCodec.cpp"
+      ]
+    },
+    "archive/B07-vidc-sdr-61866.patch": {
+      "aliases": [],
+      "sha256": "80fe07d0b1700d1b732e93a3ef49071a8f094f11b8812fcbc813b2a9daa04f34",
+      "targets": [
+        "common/drivers/media/v4l2-core/v4l2-ioctl.c",
+        "common/include/media/v4l2-dev.h",
+        "devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_probe.c"
+      ]
+    },
+    "archive/B07-vidc-sdr-limited-61866.patch": {
+      "aliases": [],
+      "sha256": "b7617fc65ae2e9f7989b99a755c5e3fdfffde1217b69285b38e30d0a55c7a925",
+      "targets": [
+        "common/drivers/media/v4l2-core/v4l2-ioctl.c"
+      ]
+    },
+    "archive/B07-vidc-sdr-nv12-61866.patch": {
+      "aliases": [],
+      "sha256": "b1c06dd4e813bb601896e877d95e32f9620fb5345910a3255ba8466d33eb6749",
+      "targets": [
+        "common/drivers/media/v4l2-core/v4l2-ioctl.c"
+      ]
+    },
+    "archive/B07/aperture-187/maximum.patch": {
+      "aliases": [],
+      "sha256": "2d953b3004be69b95adc07f7fd96965ebe5fa3c17cea0e948d483cc008dbc227",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java",
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/res/values/pong_camera.xml",
+        "app/src/main/res/values-pl/pong_camera.xml"
+      ]
+    },
+    "archive/B07/aperture-187/wide-af.patch": {
+      "aliases": [],
+      "sha256": "3c76ae68fd0c1d3e2e379f99b6a2264e22c7e4be652fb678d6c006ccfe1ac7bf",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/donors-192/b10.patch": {
+      "aliases": [],
+      "sha256": "f4496ccd278c5f11e7ade92662bfe76cfa9ec29f0114a37ddecf75ba1781ada8",
+      "targets": [
+        "device.mk",
+        "audio/bluetooth_hearing_aid_audio_policy_configuration.xml",
+        "audio/audio_policy_configuration_default.xml"
+      ]
+    },
+    "archive/B07/kamera-100/postproc-device.patch": {
+      "aliases": [],
+      "sha256": "5f90e79ff9a1b5c1eedcac130d9daee667e5357ba2a16ff5a8c421daea2fc597",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/kamera-100/postproc-vendor.patch": {
+      "aliases": [],
+      "sha256": "ce5de5311e1a29b8f7889d9923d48d0e5353c571a2d8ad56f13c9ca2d337094b",
+      "targets": [
+        "Android.bp",
+        "Pong-vendor.mk"
+      ]
+    },
+    "archive/B07/kamera-101/epsilon.patch": {
+      "aliases": [],
+      "sha256": "844b29d89261010455df611936ecdb68219badcc2ed62ec7c84137db40fc1b00",
+      "targets": [
+        "CropPair.java",
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-101/preview.patch": {
+      "aliases": [],
+      "sha256": "b88ca7c4f7ec0cc34383f03f972a652ac127a03ab18cac78a4acf0ddc1512681",
+      "targets": [
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-101/switch.patch": {
+      "aliases": [],
+      "sha256": "62559d7c1fa896ff441fc2a5a8bc652c0e989eff5edc75d7cc6e33910cad9ea2",
+      "targets": [
+        "CropPair.java",
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-102/aperture-max.patch": {
+      "aliases": [],
+      "sha256": "b56e1956307bd537de92451c0e3c56415cfa89434b148da0ee1aa452c1768d3e",
+      "targets": [
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java",
+        "app/src/main/res/values/pong_camera.xml",
+        "app/src/main/res/values-pl/pong_camera.xml"
+      ]
+    },
+    "archive/B07/kamera-102/commit.patch": {
+      "aliases": [],
+      "sha256": "f6207399fc0539304f4f59359acfa3b1457ab2497aa0a0262331f76576e33164",
+      "targets": [
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-102/drain.patch": {
+      "aliases": [],
+      "sha256": "4563a3cdb47882c4cbd84d045a5c1ca2fc6a96a2e51ed3333e6abf625f3adaac",
+      "targets": [
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-102/sensor.patch": {
+      "aliases": [],
+      "sha256": "f50e24a7b21b995f0826490b8545d1bece75ab870513d307df44cef74b59e038",
+      "targets": [
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-102/video.patch": {
+      "aliases": [],
+      "sha256": "c377f4e1bf1b468dd7dcf7c68b9e6d8d09daaa7315ad168ec9dd15393753caea",
+      "targets": [
+        "JpegSequenceProbe.java"
+      ]
+    },
+    "archive/B07/kamera-103/mic.patch": {
+      "aliases": [],
+      "sha256": "cc82757f580caf26b129b3348823866f28530f03fef862d772f66c3f5b1da73e",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt"
+      ]
+    },
+    "archive/B07/kamera-103/preview.patch": {
+      "aliases": [],
+      "sha256": "1fbbdc430bd080d39c286da023783b6e9501d86f28c162674d32fda58bbb73c0",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt",
+        "app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-103/result.patch": {
+      "aliases": [],
+      "sha256": "ec64c11b6d745e76c39f27fb8718e213d667d2cb7dbb9405053914dee5e06392",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt",
+        "app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt",
+        "app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-104/ntcamera-device.patch": {
+      "aliases": [],
+      "sha256": "42b61d8d563b7b485773f60dab0319fed2616b7449692044959ca81554f00ac1",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/kamera-104/ntcamera-vendor.patch": {
+      "aliases": [],
+      "sha256": "994bf7eb85d3e6dc1b32775cd41409cd53597484fa085cfb52f1beff047a68e4",
+      "targets": [
+        "Android.bp",
+        "Pong-vendor.mk"
+      ]
+    },
+    "archive/B07/kamera-105/mapper-device.patch": {
+      "aliases": [],
+      "sha256": "0294d11dcf7bc86ddae4de1b2f08a45c7761c40d23fc2b733ac11392313a752b",
+      "targets": [
+        "device.mk",
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/kamera-105/mapper-ui.patch": {
+      "aliases": [],
+      "sha256": "e4ec91bfe7b3cc0dce880d4ea9af84d8079b522f6da773e470b0dd05c3e837a4",
+      "targets": [
+        "Android.bp",
+        "LegacyMapper.cpp"
+      ]
+    },
+    "archive/B07/kamera-105/mapper-vendor.patch": {
+      "aliases": [],
+      "sha256": "955de17edcdd192c78b49fb10295bcce4a94bb7efc48a2f6b4aa6928f956e0e0",
+      "targets": [
+        "Android.bp"
+      ]
+    },
+    "archive/B07/kamera-105/pending-service-device.patch": {
+      "aliases": [],
+      "sha256": "d63efad471f58b982f8e4bbe5217c0ff0c147761abf944fddbd4354214d1941c",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/kamera-105/pending-service-vendor.patch": {
+      "aliases": [],
+      "sha256": "d0ba24256478f10213b1a314fb130b2eb16541723ea30da34fe42fefbf889b25",
+      "targets": [
+        "Android.bp",
+        "Pong-vendor.mk"
+      ]
+    },
+    "archive/B07/kamera-107/aperture-store.patch": {
+      "aliases": [],
+      "sha256": "cb82a44f9f806153a902c5efe43df7b75e5d4dd032de25b16e16a8524b6babcc",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-108/aperture-jn1.patch": {
+      "aliases": [],
+      "sha256": "55e89ffb1c42f494f28d49b4216455a761cf8ea719cbc7bc85c54e2891261b4f",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java"
+      ]
+    },
+    "archive/B07/kamera-109/video-result.patch": {
+      "aliases": [],
+      "sha256": "99e696dc5be6d053c5b561c8114a7f0ed7bdc3305d597ba0e0a450bc21a0bbeb",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120-r2.patch": {
+      "aliases": [],
+      "sha256": "fe5771fbb169f22fdf1254e0ae55682b69950ce43e070024be69bacf4f9b4084",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120-r3.patch": {
+      "aliases": [],
+      "sha256": "b86bb0d4eb0051db02eab0efdfeb687ef1619c19f6c39873ef6432d3ae774824",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120-r4.patch": {
+      "aliases": [],
+      "sha256": "24ef20f6616c5ad95eb25432db74214624ab21d333437da78a1d9836ee86dbab",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120-r5.patch": {
+      "aliases": [],
+      "sha256": "38bfa8743e2d82d77f5b87378d0365daa1c4637c699569fe6676ebccc8a453f9",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120-r6.patch": {
+      "aliases": [],
+      "sha256": "7c1b1c01228f1e886a0098e34eb9bb32f196a4b846d931fe2c56330f7650fbdd",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-110/uhd120.patch": {
+      "aliases": [],
+      "sha256": "8f94aba0220185c825c08638839be6fa191a2dbca2faab88bd7d16ce72f5b492",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt",
+        "app/Android.bp",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-111/hevc-target.patch": {
+      "aliases": [],
+      "sha256": "b50f3b8a84d9172ef81f831364699d4a76053d82c4ac9ecf5aa3d9f3f9fec011",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java"
+      ]
+    },
+    "archive/B07/kamera-111/jpeg-metadata.patch": {
+      "aliases": [],
+      "sha256": "9148105e7776238b77df5a0e55f58b30bfa806017a437c9062e99e2c8e3211a5",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-112/record-stop-timer.patch": {
+      "aliases": [],
+      "sha256": "30db0fb1a024045d82473bfaee44b09a1a96f422e71e7ad8a59f42df3da82c00",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt"
+      ]
+    },
+    "archive/B07/kamera-113/video-cancel-start.patch": {
+      "aliases": [],
+      "sha256": "fb71c17fc4d1e1332121b9c737b3c1845b283a1d77efe650eec7eebae66d2e26",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt"
+      ]
+    },
+    "archive/B07/kamera-114/duration-seconds.patch": {
+      "aliases": [],
+      "sha256": "7385941d6a207de241a835c7fc8b614fca2c87693e3d34f86e024a6cd7708550",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-114/one-shutter-action.patch": {
+      "aliases": [],
+      "sha256": "59f2a24dacd97533972eb0d1bfbb732b07e199b7879618fb3fe7d5f1864a129c",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-114/shutter.patch": {
+      "aliases": [],
+      "sha256": "79d8c8a39506551556bc6c60497e52d156f4a8a7a710360650bffb273e69958a",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-115/focus-latest.patch": {
+      "aliases": [],
+      "sha256": "7f6206d41244a5b65b169219a3b0a76e78eb4d315178bd2c5e1205d5ce1344d4",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-115/focus-order.patch": {
+      "aliases": [],
+      "sha256": "ac9bbe01404ddcf56a1ed47aef93d8d1766bb6d3a4fc2fc3214057fa64c86c3b",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt"
+      ]
+    },
+    "archive/B07/kamera-116/jpeg-tail.patch": {
+      "aliases": [],
+      "sha256": "fc6280ee7221567ae684c4c584f835dd84fe658108c256ef887b3d503f22f983",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-116/photo-session.patch": {
+      "aliases": [],
+      "sha256": "1ff5c9131cd9423ea65445ba71d9735de693ea948c4533df894ea6a5161a0230",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt"
+      ]
+    },
+    "archive/B07/kamera-131/pending-rollback.patch": {
+      "aliases": [],
+      "sha256": "713b0b40a727399f31b8f0bfc8a7a4a8ec30759b6d721052ff2bcfe7303e28f9",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt"
+      ]
+    },
+    "archive/B07/kamera-132/location-consent.patch": {
+      "aliases": [],
+      "sha256": "a42135df8e84133d67d01c943d2a78dbd0fee9cd189900152f7588433c656737",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt"
+      ]
+    },
+    "archive/B07/kamera-133/camera-core-soong.patch": {
+      "aliases": [],
+      "sha256": "621c958a6e3cf873a083b4b470970343ff0c9dcbe6cae77a75183bdd5547cac8",
+      "targets": [
+        "app/Android.bp",
+        "app/libs/Android.bp",
+        "app/build.gradle.kts",
+        "app/soong/androidx/camera/core/imagecapture/FileUtil.java"
+      ]
+    },
+    "archive/B07/kamera-96/aperture-fps.patch": {
+      "aliases": [],
+      "sha256": "9ed121c996a327e3c7d46c71212d17d06d670271e72515888224f8f48720e1d2",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/models/FrameRate.kt"
+      ]
+    },
+    "archive/B07/kamera-97/high/media_profiles_cape.patch": {
+      "aliases": [],
+      "sha256": "a95e865d3d8c4a826e649d26f8c0974b0f5051cecc34920b3484d7c5ec42175b",
+      "targets": [
+        "proprietary/vendor/etc/media_profiles_cape.xml"
+      ]
+    },
+    "archive/B07/kamera-97/native/aperture-combined.patch": {
+      "aliases": [],
+      "sha256": "dd2a233fd059aa7ffc7932e36b163370b9af3089c4eb25d82e82e033fb54b649",
+      "targets": [
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt",
+        "app/src/main/java/org/lineageos/aperture/models/Camera.kt",
+        "app/src/main/java/org/lineageos/aperture/models/FrameRate.kt",
+        "app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt"
+      ]
+    },
+    "archive/B07/kamera-98/camera-session.patch": {
+      "aliases": [],
+      "sha256": "7ec605787dfe50716b4135dc6101b57e596518d886aa77538fa2002aace8aaeb",
+      "targets": [
+        "services/camera/libcameraservice/CameraService.cpp",
+        "services/camera/libcameraservice/CameraService.h",
+        "services/camera/libcameraservice/common/Camera2ClientBase.cpp",
+        "services/camera/libcameraservice/common/CameraDeviceBase.h",
+        "services/camera/libcameraservice/device3/Camera3Device.cpp"
+      ]
+    },
+    "archive/B07/kamera-98/device-tag.patch": {
+      "aliases": [],
+      "sha256": "f86835cdef8052106c1f1f493993e3262b1f44cc7d7e8b611c8fad2bfab9f85b",
+      "targets": [
+        "device.mk"
+      ]
+    },
+    "archive/B07/kamera-98/hdr-minimum.patch": {
+      "aliases": [],
+      "sha256": "7c154fb32341040623720512966ee1a552f2826d403a63ce2207955e7b2d72d4",
+      "targets": [
+        "media/libstagefright/MPEG4Writer.cpp"
+      ]
+    },
+    "archive/B07/kamera-98/hlg-core.patch": {
+      "aliases": [],
+      "sha256": "1c4449d691c3eb1b2bbd61ed03249fa8707ff94c8753b7886af72fba8d9cf8bc",
+      "targets": [
+        "include/media/v4l2-dev.h",
+        "drivers/media/v4l2-core/v4l2-ioctl.c"
+      ]
+    },
+    "archive/B07/kamera-98/hlg-vidc.patch": {
+      "aliases": [],
+      "sha256": "e93d1d58d038c65ba68f96734684e577495007c1567e11231867101010da1b86",
+      "targets": [
+        "vidcCLS18/driver/vidc/src/msm_vidc_probe.c"
+      ]
+    },
+    "archive/B07/kamera-98/ntcamera-profile.patch": {
+      "aliases": [],
+      "sha256": "a593f06475ae60aa48fe10555c758a4f67d404ae0a210454cdf41f4f97f5fc12",
+      "targets": [
+        "vendor/etc/init/vendor.noth.hardware.camera-service.rc"
+      ]
+    },
+    "archive/B07/kamera-98/postproc-device.patch": {
+      "aliases": [],
+      "sha256": "fb5332918dbc84eb129ad2bf4976d9853ce8b0566e77ec0d4350fcfedef7d797",
+      "targets": [
+        "proprietary-files.txt",
+        "extract-files.py"
+      ]
+    },
+    "archive/B07/kamera-99/camera-device.patch": {
+      "aliases": [],
+      "sha256": "2c4cf36953956cd1714a3ee417fb0d75f93f24543e9e68beaacdc2509a11be8b",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/kamera-99/camera-vendor.patch": {
+      "aliases": [],
+      "sha256": "cab21161c92950d05390f48d82df5b0356b7ddfd104a84971c64d55d0970a6e2",
+      "targets": [
+        "Android.bp",
+        "Pong-vendor.mk"
+      ]
+    },
+    "archive/B07/lineage-188/panel178-inputs.patch": {
+      "aliases": [],
+      "sha256": "4ffc9c4e1494d334cf4b5ff19ffca9661a643775c6d660b0dd525431224f7632",
+      "targets": [
+        "BoardConfig.mk"
+      ]
+    },
+    "archive/B07/lineage-188/panel178-selection.patch": {
+      "aliases": [],
+      "sha256": "adea6912a82a362f3e30ce867e8eb549fa492e476f4d42b0f994b6b886fba134",
+      "targets": [
+        "BoardConfig.mk"
+      ]
+    },
+    "archive/B07/lineage-191/lifecycle.patch": {
+      "aliases": [],
+      "sha256": "708c4607ce670e7e703cc3ab5ef808c242db99357c45995414aeaa72bc991374",
+      "targets": [
+        "sensors/Sensor.cpp",
+        "sensors/SensorsSubHal.cpp",
+        "vibrator/Vibrator.cpp",
+        "sensors/Sensor.h"
+      ]
+    },
+    "archive/B07/lineage-191/pending-ncf-contexts.patch": {
+      "aliases": [],
+      "sha256": "c0f309ee9ce7e0a893090cb2c0d27e7ecc92dbdc6f13f9cb329e01452edc4059",
+      "targets": [
+        "sepolicy/vendor/file_contexts",
+        "sepolicy/vendor/service_contexts",
+        "sepolicy/vendor/hal_noth_camera.te"
+      ]
+    },
+    "archive/B07/rr-190/device.patch": {
+      "aliases": [],
+      "sha256": "b4502b56f4825f6712bf273e16f2b4c22120862c8e680e0ac8c434ccabbc2e61",
+      "targets": [
+        "extract-files.py",
+        "proprietary-files.txt"
+      ]
+    },
+    "archive/B07/rr-190/vendor.patch": {
+      "aliases": [],
+      "sha256": "41bec0d661aa94d89d76095a4394f6860a57ec9db672dd6182d39a109fa79d98",
+      "targets": [
+        "Android.bp",
+        "Pong-vendor.mk"
+      ]
+    },
+    "archive/B07/zgodnosc-b/jpeg-margines.patch": {
+      "aliases": [],
+      "sha256": "c39f407aba6190e35e39fe69ee067f9d41cc458d2b37e0949fde62f4b019bf02",
+      "targets": [
+        "CropPair.java"
+      ]
+    },
+    "archive/B07/zgodnosc-b/jpeg-output.patch": {
+      "aliases": [],
+      "sha256": "0185022cd31cd7335d6c8cf7991d73bb57ad9e553927a1a923aa79dc3a66678e",
+      "targets": [
+        "CropPair.java"
+      ]
+    },
+    "archive/B08-pmic-endpoint-state.patch": {
+      "aliases": [],
+      "sha256": "1ba5d992073a14c3504eaf9cde633e1cf44ebd44a92b52be9efa8183a07ea886",
+      "targets": [
+        "drivers/soc/qcom/qti_pmic_glink.c"
+      ]
+    },
+    "archive/B08-pmic-glink-init-unwind.patch": {
+      "aliases": [],
+      "sha256": "3200eea29a4241cb560a3a7a26689f3c02496a69cde77a6af6ad4ba9123717c5",
+      "targets": [
+        "drivers/soc/qcom/qti_pmic_glink.c"
+      ]
+    },
+    "archive/B08-pmic-glink-provider-lifetime.patch": {
+      "aliases": [],
+      "sha256": "9829ea8fc1412e511c812cf86b2bb40bab164806ee0669bae7a46921f0fcdeaa",
+      "targets": [
+        "drivers/soc/qcom/qti_pmic_glink.c"
+      ]
+    },
+    "archive/B08-ucsi-channel-lifecycle.patch": {
+      "aliases": [],
+      "sha256": "4168902799d9b3989ad8cfc9486972854cba45e6bb194b908e4c76bb68bb2fe1",
+      "targets": [
+        "usbcCLG11/ucsi_glink_qti.c"
+      ]
+    },
+    "archive/B08-ucsi-client-publication.patch": {
+      "aliases": [],
+      "sha256": "ce6bea1b5577c09aba7544778d7d9ea611be2aa90a71e0d44da7b47585c6037d",
+      "targets": [
+        "usbcCLG11/ucsi_glink_qti.c"
+      ]
+    },
+    "archive/B08-ucsi-postboot-init.patch": {
+      "aliases": [],
+      "sha256": "7b57ab1a766877a2bbadcfe479cf31a6fab8750448963602620f5881b41ebd90",
+      "targets": [
+        "init/init.pong618.rc"
+      ]
+    },
+    "archive/B08/charging-worker-chat-uvg34qo_/B08-single-charging-worker.patch": {
+      "aliases": [],
+      "sha256": "cf26921c2d96e46e07fd56c3883510f6eab5b04e09af2b9aae2c15142f2b08e7",
+      "targets": [
+        "charging/charging-control.cpp",
+        "charging/charging-control.h"
+      ]
+    },
+    "archive/B08/charging-worker-v2-chat-c6scptvm/B08-single-charging-worker-v2.patch": {
+      "aliases": [],
+      "sha256": "c885120c27c8cda223905f4adf9b9989bbc06b43da421d40ec688b73b4146f75",
+      "targets": [
+        "charging-control.cpp",
+        "charging-control.h"
+      ]
+    },
+    "archive/B08/host-charging-v3-acfc1bd1/B08-worker-v3-from-original.patch": {
+      "aliases": [],
+      "sha256": "b0c3ca18dc02f441a4235d6db0a7dabceed7d1aa90be73b03a871bb8f9a6e2e8",
+      "targets": [
+        "charging/charging-control.cpp",
+        "charging/charging-control.h"
+      ]
+    },
+    "archive/B08/host-charging-v3-acfc1bd1/B08-worker-v3-from-v2.patch": {
+      "aliases": [],
+      "sha256": "d6047e3a4c0d0e182ec2bccb50c72526c2ed3f6e01445179a7908409c5ff3474",
+      "targets": [
+        "charging/charging-control.cpp",
+        "charging/charging-control.h"
+      ]
+    },
+    "archive/B08/host-charging-v4a-contract-f5e18821690df2f9/host-prototype/B08-V4a-from-V3.patch": {
+      "aliases": [],
+      "sha256": "13bdae2934072bc887659a1557e0dc70f5f3712c0de6b35665c0ad2f7687d1d6",
+      "targets": [
+        "charging/charging-control.cpp",
+        "charging/charging-control.h"
+      ]
+    },
+    "archive/B08/powiazane/b12-bat09-r5-3r7tLfNg/0001-oem-rx-bounds.patch": {
+      "aliases": [
+        "archive/B12/archiwum/proby/b12-bat09-r5-3r7tLfNg/0001-oem-rx-bounds.patch"
+      ],
+      "sha256": "18ff856b20d64c2a81acada0b09a3182c0f100c591281d6b41bb3e48c6b13dd8",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B08/powiazane/b12-bat09-r5-3r7tLfNg/0002-consumer-teardown.patch": {
+      "aliases": [
+        "archive/B12/archiwum/proby/b12-bat09-r5-3r7tLfNg/0002-consumer-teardown.patch"
+      ],
+      "sha256": "620a3bde7db32d962cf753e5df84cedc12c9fd7f24138e8aa7e9697f11633bec",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B10-agm-graphservices-headers.patch": {
+      "aliases": [],
+      "sha256": "d26133592832b9163816e2c4a3b5bd61145dbfbc99257401d8229f6d73b92176",
+      "targets": [
+        "acdb/Android.bp",
+        "gsl/Android.bp"
+      ]
+    },
+    "archive/B10-agm-mixer-lifecycle.patch": {
+      "aliases": [],
+      "sha256": "6f7e08610b5685dec6eb45784e3a0ba9b17903e5432d9abd79a2d902e5d2eef0",
+      "targets": [
+        "service/Android.bp",
+        "service/src/device.c"
+      ]
+    },
+    "archive/B10-agm-product-hardening.patch": {
+      "aliases": [],
+      "sha256": "f748dd6cb577f9331f12c46c1ac03fdae2c1474aaf07c83819ae8ebe0684aac6",
+      "targets": [
+        "service/Android.bp"
+      ]
+    },
+    "archive/B10-le-audio-software-profiles.patch": {
+      "aliases": [],
+      "sha256": "40c6ae0520f9466a9e37b2f29f2a1e3fd33a5fbbe6281546b8d66de206a886b7",
+      "targets": [
+        "system_ext.prop"
+      ]
+    },
+    "archive/B10-le-audio-software-routes.patch": {
+      "aliases": [],
+      "sha256": "e58523bacd7b5d5702a1e2bb6ff64e1c032a7d22a726da1e33b10341bb06d4b7",
+      "targets": [
+        "audio/audio_policy_configuration_default.xml",
+        "audio/bluetooth_hearing_aid_audio_policy_configuration.xml"
+      ]
+    },
+    "archive/B10-osal-buffer-lifecycle.patch": {
+      "aliases": [],
+      "sha256": "a899986a7c84114344169438cf7687bc50424a709d57737348855a1f537131da",
+      "targets": [
+        "ar_osal/Android.bp",
+        "ar_osal/src/linux/qcom/ar_osal_shmem_db.c"
+      ]
+    },
+    "archive/B10/swr-chat-fsdxbt8h/core-0d73s4tw/0001-swr-register-range.patch": {
+      "aliases": [],
+      "sha256": "1e21e98513e97156684ee5c7beae68762a76e6e9aa732b25f80504cf5654086a",
+      "targets": [
+        "av580/qcom/opensource/audio-kernel/soc/regmap-swr.c"
+      ]
+    },
+    "archive/B10/swr-chat-fsdxbt8h/master-fifo-only/0001-fifo-error-only.patch": {
+      "aliases": [
+        "archive/B10/swr-chat-fsdxbt8h/master-r2-5t2r1syi/0002-fifo-error.patch"
+      ],
+      "sha256": "639b4340f1007a3c7653fcc9a4be843b870b7439c176f54689856040f38f89b4",
+      "targets": [
+        "soc/swr-mstr-ctrl.c"
+      ]
+    },
+    "archive/B10/swr-chat-fsdxbt8h/master-r2-5t2r1syi/0001-runtime-pm.patch": {
+      "aliases": [],
+      "sha256": "220568e61d464ce412d2f26eaf71a97083dc7644e7703f37ff0dc6771bee5b2b",
+      "targets": [
+        "soc/swr-mstr-ctrl.c"
+      ]
+    },
+    "archive/B12-adpf-denial-count.patch": {
+      "aliases": [],
+      "sha256": "7745084d42e1e933934660bd91d6db7f042df93fe5cb845de78ba0e8ccca08bf",
+      "targets": [
+        "power-libperfmgr/aidl/PowerSessionManager.cpp"
+      ]
+    },
+    "archive/B12-adpf-distinct-tids.patch": {
+      "aliases": [],
+      "sha256": "de707d3119d7ab480b93577f650e08666eb18a9b9aa3e15072aa9a0bae5f09c8",
+      "targets": [
+        "power-libperfmgr/aidl/SessionTaskMap.cpp"
+      ]
+    },
+    "archive/B12-adpf-efficiency-pair.patch": {
+      "aliases": [],
+      "sha256": "befbfadf107ae26ce0cc4cdbcb5c203706d9538a29bd92248e4f6078078119e6",
+      "targets": [
+        "power-libperfmgr/libperfmgr/HintManager.cc",
+        "power-libperfmgr/libperfmgr/tests/HintManagerTest.cc"
+      ]
+    },
+    "archive/B12-adpf-surfaceflinger-host-only.patch": {
+      "aliases": [],
+      "sha256": "69fbfc0dbf7515221befa2c5e610e19781068514ac33030334e0f33fd1c756a0",
+      "targets": [
+        "sepolicy/vendor/hal_power.te"
+      ]
+    },
+    "archive/B12-adpf-worker-61866.patch": {
+      "aliases": [],
+      "sha256": "299838c08d4855cd444e6cd4bcabe2c3699c46255c2e354ec425ddb70db0a186",
+      "targets": [
+        "power-libperfmgr/aidl/BackgroundWorker.cpp",
+        "power-libperfmgr/aidl/BackgroundWorker.h"
+      ]
+    },
+    "archive/B12-battery-instance-lifetime.patch": {
+      "aliases": [],
+      "sha256": "58a49c79a3a4f0679c948cb47148ae7382defee6b96aa0d381659d693bf00ad7",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12-health-ucsi-port.patch": {
+      "aliases": [],
+      "sha256": "ab25f395288b0596ec296bfb59fbe55b243df2c279e99ec282bfd8bba14c8fec",
+      "targets": [
+        "aidl/main.cpp"
+      ]
+    },
+    "archive/B12-ipam-ctl-bounded-tx.patch": {
+      "aliases": [],
+      "sha256": "e7388d989a57001dcc316314363ff54e5a0840a207f4f5825b78b6cdfce6c497",
+      "targets": [
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c"
+      ]
+    },
+    "archive/B12-ipam-ctl-retry-after-pm.patch": {
+      "aliases": [],
+      "sha256": "783d606cae1d2fb6196f15753f4a03de971e373cd9b339c77f72c7798c9f05a1",
+      "targets": [
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c"
+      ]
+    },
+    "archive/B12-ipam-ctl-tx-lifetime.patch": {
+      "aliases": [],
+      "sha256": "7c8e309ca8011cc838657f639f5861d1e2aba75e9f86dd46449e1a346dca9fa7",
+      "targets": [
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c"
+      ]
+    },
+    "archive/B12-ipam-low-latency-pm.patch": {
+      "aliases": [],
+      "sha256": "dec5123add01ad46b750d9c81910bcc668a36be41f8be007759b0406d2fe377f",
+      "targets": [
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c",
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ll_ipa.c"
+      ]
+    },
+    "archive/B12-launch-end-sustained.patch": {
+      "aliases": [],
+      "sha256": "c7819c00298ff06a9db90632587b5c72d4a2095da613d058da54ad20769c1b06",
+      "targets": [
+        "power-libperfmgr/aidl/Power.cpp"
+      ]
+    },
+    "archive/B12-lineage-pong-power.patch": {
+      "aliases": [],
+      "sha256": "0d591f9a5f7a8bcc08fbaef6d66b9be0885cc6c72225d807f63b39d3f22900cf",
+      "targets": [
+        "power-libperfmgr/Android.bp",
+        "power-libperfmgr/aidl/BackgroundWorker.cpp",
+        "power-libperfmgr/aidl/BackgroundWorker.h",
+        "power-libperfmgr/aidl/ChannelGroup.cpp",
+        "power-libperfmgr/aidl/Power.cpp",
+        "power-libperfmgr/aidl/PowerHintSession.cpp",
+        "power-libperfmgr/aidl/PowerHintSession.h",
+        "power-libperfmgr/aidl/PowerSessionManager.cpp",
+        "power-libperfmgr/aidl/SessionTaskMap.cpp",
+        "power-libperfmgr/aidl/SupportManager.cpp",
+        "power-libperfmgr/aidl/SupportManager.h",
+        "power-libperfmgr/aidl/service.cpp"
+      ]
+    },
+    "archive/B12-lineage-pong-profile.mbox": {
+      "aliases": [],
+      "sha256": "39ca41d5da70e9b53242e5c030d36e87ae85f139791beb21ae93cf1c01f8bc6d",
+      "targets": [
+        "configs/powerhint.json",
+        "configs/powerhint.json"
+      ]
+    },
+    "archive/B12-modem-rail-history.patch": {
+      "aliases": [],
+      "sha256": "dd88d901889cc18db3cd57ed80d0ebce7b6939cf1936bf19d25ff601fa9aa536",
+      "targets": [
+        "core/java/com/android/internal/os/BatteryStatsHistory.java",
+        "services/core/java/com/android/server/power/stats/BatteryStatsImpl.java",
+        "services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsHistoryTest.java"
+      ]
+    },
+    "archive/B12-pong-ucsi-statistics.patch": {
+      "aliases": [],
+      "sha256": "20b1cd7cdcbc3f81539e771a99f31bd4a1c3a0198fdf4660268a60fbd4b150a6",
+      "targets": [
+        "sepolicy/vendor/genfs_contexts"
+      ]
+    },
+    "archive/B12-rail-samples-and-controller.patch": {
+      "aliases": [],
+      "sha256": "26cf7ad0ab55ae697e0df01b05c2231e0f079ad2f055602609f61ddd3c05144d",
+      "targets": [
+        "core/java/com/android/internal/os/RailStats.java",
+        "services/core/java/com/android/server/power/stats/BatteryStatsImpl.java",
+        "services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsNoteTest.java",
+        "ravenwood/texts/ravenwood-annotation-allowed-classes.txt"
+      ]
+    },
+    "archive/B12-ravenwood-activity-thread.patch": {
+      "aliases": [],
+      "sha256": "7b0c7d30de660f7e4ea822ead99867d3db4d02968139f08fae0e88b12044401b",
+      "targets": [
+        "ravenwood/texts/ravenwood-framework-policies.txt"
+      ]
+    },
+    "archive/B12-ravenwood-font-controller.patch": {
+      "aliases": [],
+      "sha256": "0f9b9dce07dc1f641d0ddb0f4ce4f156b4c66d461e6a7f7d67f4ea99f8cb1750",
+      "targets": [
+        "ravenwood/texts/ravenwood-framework-policies.txt"
+      ]
+    },
+    "archive/B12-ravenwood-host-properties.patch": {
+      "aliases": [],
+      "sha256": "85a38ec1d9eb9f9a5e96581edac59bb21de6fe9c011e06d894fa326a353ba53b",
+      "targets": [
+        "ravenwood/texts/ravenwood-framework-policies.txt"
+      ]
+    },
+    "archive/B12-rmnet-ctl-release-orphan-skb.patch": {
+      "aliases": [],
+      "sha256": "6dad6a4c800ad7008a7d21a4333ff149685eaab97787fde4f4f7b2b2701b7247",
+      "targets": [
+        "mobile1073/datarmnet/core/rmnet_ctl_client.c"
+      ]
+    },
+    "archive/B12-rmnet-dfc-suspend-idle.patch": {
+      "aliases": [],
+      "sha256": "8b7ebb4bc608331c495600d2ed968591f1726265790c19d12de79a74d1ed438b",
+      "targets": [
+        "mobile1073/datarmnet/core/rmnet_config.c",
+        "mobile1073/datarmnet/core/qmi_rmnet.c",
+        "mobile1073/datarmnet/core/rmnet_ps_idle.h",
+        "mobile1073/datarmnet/core/rmnet_ps_idle.c",
+        "mobile1073/datarmnet/define_modules.bzl"
+      ]
+    },
+    "archive/B12-rmnet-powersave-outside-suspend.patch": {
+      "aliases": [],
+      "sha256": "c32ea4d10141e72b614496c2bf544186fa1d3a37482098b997fa6c4d4f3371af",
+      "targets": [
+        "mobile1073/datarmnet/core/qmi_rmnet.c"
+      ]
+    },
+    "archive/B12-rmnet-reject-failed-powersave.patch": {
+      "aliases": [],
+      "sha256": "d9381abb33ba3d6aee745f1d459dc49d3adb670ec33785488eb6f95efc9c7eda",
+      "targets": [
+        "mobile1073/datarmnet/core/qmi_rmnet.c"
+      ]
+    },
+    "archive/B12-s13-powerhint.mbox": {
+      "aliases": [],
+      "sha256": "21c0212d99427493d557993d4bc61cddc862536035265df1c1f1ec007d37c923",
+      "targets": [
+        "configs/powerhint.json",
+        "configs/powerhint.json",
+        "configs/powerhint.json"
+      ]
+    },
+    "archive/B12-s13-sf-duration.mbox": {
+      "aliases": [],
+      "sha256": "e4fa2f91e1c62f6739b17351b5cbfecf68bf9fe741d4f6663bb2f4afc7a4db21",
+      "targets": [
+        "vendor.prop",
+        "vendor.prop",
+        "vendor.prop"
+      ]
+    },
+    "archive/B12-suspend-abort-current-attempt.patch": {
+      "aliases": [],
+      "sha256": "6810fdd476ffd90186a13321184aaad30ea201511cb1e63da9c795696eb7e22d",
+      "targets": [
+        "kernel/power/suspend.c"
+      ]
+    },
+    "archive/B12-system-suspend-duration-range.patch": {
+      "aliases": [],
+      "sha256": "392b2eee71f48b989c04982ca80cb07ac0146a0324c4b2024b7fa64b47f9d267",
+      "targets": [
+        "suspend/aidl/default/SystemSuspend.cpp"
+      ]
+    },
+    "archive/B12-vulkan-r7-declaration.patch": {
+      "aliases": [],
+      "sha256": "3e0af5d1ffbccda4c5d62aec6bc4d61c058b76a41b286c6fb539353df1d2413d",
+      "targets": [
+        "device.mk"
+      ]
+    },
+    "archive/B12-wakeup-literal-reason.patch": {
+      "aliases": [],
+      "sha256": "506bff681d611318baad09509c35147d92d09bcef55f97edaa871a992a98d9d4",
+      "targets": [
+        "drivers/base/power/wakeup.c"
+      ]
+    },
+    "archive/B12-wakeup-reason-suspend-time.patch": {
+      "aliases": [],
+      "sha256": "78b801a232dcaf8df7fe6d43f0780a4fbdb533cf6910ad23923efead36eb3eba",
+      "targets": [
+        "kernel/power/wakeup_reason.c"
+      ]
+    },
+    "archive/B12/archiwum/proby/b12-bat03-r1/0001-correlate-glink-replies.patch": {
+      "aliases": [
+        "archive/B12/archiwum/proby/b12-bat06-r1/0001-correlate-glink-replies.patch"
+      ],
+      "sha256": "3f32e2b7900f2e62d5bae156e8b9d316ce03f6678d20b0334fcde4fb5447e021",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12/archiwum/proby/b12-bat06-r1/0002-replay-and-power.patch": {
+      "aliases": [],
+      "sha256": "031deab9f248fc495a06ff9e0d98d3d4f870d923c4db3018b074dc9862fba53a",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12/archiwum/proby/b12-bat06-r1/0003-limit-intent-and-fresh-icl.patch": {
+      "aliases": [],
+      "sha256": "8dedc23009d55357848e7f3dd990acc84a3dbc916d1c857f73ca60f9758a7dcc",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12/archiwum/proby/b12-bat06-r1/0004-glink-ack-wait-lock-order.patch": {
+      "aliases": [],
+      "sha256": "4308bfbc70461651bf7f63f2cf6e838fdde734971e4ba40d23787b670ce206ff",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12/archiwum/proby/b12-bat06-r1/0005-independent-fcc-intents.patch": {
+      "aliases": [],
+      "sha256": "df3ec1211411065e547155fe1c39a9ebfe1090c9ce08eb067fb82773d72b6287",
+      "targets": [
+        "drivers/power/supply/qti_battery_charger.c"
+      ]
+    },
+    "archive/B12/czas-suspend/partia-92/ltpo/r7-lab-ltpo.patch": {
+      "aliases": [],
+      "sha256": "244de6384761f4855f0e91ff9be001be9babb1f20f3e587d2c0e1adecc573f03",
+      "targets": [
+        "sepolicy/vendor/pong_ltpo_trial.te",
+        "sepolicy/private/pong_ltpo_command.te",
+        "sepolicy/vendor/file_contexts",
+        "sepolicy/vendor/service_contexts",
+        "sepolicy/vendor/genfs_contexts",
+        "sepolicy/private/property_contexts"
+      ]
+    },
+    "archive/B12/czas-suspend/partia-92/preserve-scheduler-errno.patch": {
+      "aliases": [],
+      "sha256": "36fffc38b714afc4b84ed0c3367788cce27d349acd6b906a1fb6943aeff70428",
+      "targets": [
+        "power-libperfmgr/aidl/PowerSessionManager.cpp"
+      ]
+    },
+    "archive/B12/ipa-167/ctl-2.diff": {
+      "aliases": [],
+      "sha256": "e09130b46bdc5a4e1e8f91dc088d28a9ea5a471c593e153f1e985a3be2f90c48",
+      "targets": [
+        "mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c"
+      ]
+    },
+    "archive/B12/ipa-175/usb175.patch": {
+      "aliases": [],
+      "sha256": "57c48b31cee501205927603ceb40dfdebf29272ff3717b3a03861a0b78baed11",
+      "targets": [
+        "usb-diag31/drivers/usb/repeater/repeater-i2c-eusb2.c"
+      ]
+    },
+    "archive/B12/lineage-211/power-retry.patch": {
+      "aliases": [],
+      "sha256": "59ce1f16090887fd2a5ee293e8befa444837ba1d661a6e7bec4a384513eacc05",
+      "targets": [
+        "hardware/lineage/interfaces/power-libperfmgr/aidl/UclampRetry.h",
+        "hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.h",
+        "hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.cpp"
+      ]
+    },
+    "archive/B12/lineage-211/vulkan-618.patch": {
+      "aliases": [],
+      "sha256": "ccec7bf874fdd354d9c7077f81c1b71affe813d06bdf488a489b63defdb558f4",
+      "targets": [
+        "device.mk"
+      ]
+    },
+    "archive/B12/lineage-213/01-ghosuto.mbox": {
+      "aliases": [],
+      "sha256": "207e8c2585e1e19f813e9f043020f89aadb47965a67f71fc659b4fd30d30171c",
+      "targets": [
+        "configs/powerhint.json"
+      ]
+    },
+    "archive/B12/lineage-213/02-owner.patch": {
+      "aliases": [],
+      "sha256": "fd64426ab7f9aefa4a8b41113e5f5eeb99068179b9174bc24778532c266d597a",
+      "targets": [
+        "init/init.nt.rc"
+      ]
+    },
+    "archive/B12/lineage-214/deviceextras.patch": {
+      "aliases": [],
+      "sha256": "c6b55852258617de7c788f0e421cf0e3ec306a186e0e9680c80228fc854ebb67",
+      "targets": [
+        "DeviceExtras/AndroidManifest.xml",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/DeviceExtrasApplication.java",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java"
+      ]
+    },
+    "archive/B12/lineage-214/integrate.patch": {
+      "aliases": [],
+      "sha256": "73d64bd84fb01300ed92dc2df4622c48c9a876bb4da111a8a72657123e912f39",
+      "targets": [
+        "DeviceExtras/AndroidManifest.xml",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/DeviceExtrasApplication.java",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java",
+        "DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java"
+      ]
+    },
+    "archive/B12/lineage-215/CompanionDeviceManager.patch": {
+      "aliases": [],
+      "sha256": "a89202158a6cdd70d6ca907be682523a253874e3b826bd343712672e42d8961c",
+      "targets": [
+        "packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java"
+      ]
+    },
+    "archive/B12/lineage-215/Launcher3QuickStep.patch": {
+      "aliases": [],
+      "sha256": "6031952cb579069e3e4c6c3c3a6e4ef897bc6c4f6861f27051004d13a932231b",
+      "targets": [
+        "src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java"
+      ]
+    },
+    "archive/B12/lineage-224/power-duration-v2.patch": {
+      "aliases": [],
+      "sha256": "2084cae1db1975de251b9e231bbd3d8d4aadff9d5fb6fcaeb8809da4386da6f9",
+      "targets": [
+        "hardware/google/pixel/power-libperfmgr/libperfmgr/HintManager.cc",
+        "hardware/google/pixel/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc"
+      ]
+    },
+    "archive/B12/lineage-224/power-duration.patch": {
+      "aliases": [],
+      "sha256": "72e69b18d86109d6bc2e86c8179405383eacbbfd0f7f025dc8fbdfb1acc64341",
+      "targets": [
+        "hardware/google/pixel/power-libperfmgr/libperfmgr/HintManager.cc",
+        "hardware/google/pixel/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc"
+      ]
+    },
+    "archive/B12/lineage-225/choreographer-budget.patch": {
+      "aliases": [],
+      "sha256": "85aa81dcc3a3d29df2044509e7045125718146cfbbe3bf2936a2a088168e2b2d",
+      "targets": [
+        "frameworks/base/core/java/android/view/Choreographer.java"
+      ]
+    },
+    "archive/B12/lineage-225/framepacing.patch": {
+      "aliases": [],
+      "sha256": "4327dd416af7f72a19a30f0c8e392ec0b96c4403c6041ba87a7efd0ab8b04f0c",
+      "targets": [
+        "device/nothing/Pong/lineage_Pong.mk",
+        "device/nothing/Pong/configs/framepacing/release_config_map.textproto",
+        "device/nothing/Pong/configs/framepacing/release_configs/cp2a.textproto",
+        "device/nothing/Pong/configs/framepacing/Android.bp",
+        "device/nothing/Pong/configs/framepacing/buffer_stuffing_multi_recovery_flag_values.textproto",
+        "device/nothing/Pong/configs/framepacing/buffer_stuffing_recovery_threshold_flag_values.textproto"
+      ]
+    },
+    "archive/B12/lineage-229/blast-wait.patch": {
+      "aliases": [],
+      "sha256": "ee0c007c200f5127a8c9cd383d63b6fa827ebf73f5844166e486234919709063",
+      "targets": [
+        "libs/gui/BLASTBufferQueue.cpp",
+        "libs/gui/include/gui/BufferQueueProducer.h"
+      ]
+    },
+    "archive/B12/lineage-232/frame-queue-232.patch": {
+      "aliases": [],
+      "sha256": "9bca73bcea6387460cee55d66648b7457c47e7dc39270e3c7eb7e03d48988daa",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-232/frame-queue-single.patch": {
+      "aliases": [],
+      "sha256": "b82f6e256bbfa911ea882f4b9b622245f075db8a06724d17c727e41a5a5004fb",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-232/frame-queue.patch": {
+      "aliases": [],
+      "sha256": "2de6af2a63417415751f8ca9e7012a032d2a75e2e8c1cf7c62fa19e14f022401",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-238/frame-queue-238.patch": {
+      "aliases": [],
+      "sha256": "f3db234fce0d642159d2e5143ecf13ee57ecc1e0fd642fbc10eebdcdaf0eaad9",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-238/sync-238.patch": {
+      "aliases": [],
+      "sha256": "07e9e509d7f4e8e13e97785719b71d4fefeb566258fe49a0e8c071050e638618",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java",
+        "core/java/android/view/ViewRootImpl.java"
+      ]
+    },
+    "archive/B12/lineage-238/sync-bounded-238.patch": {
+      "aliases": [],
+      "sha256": "e0e3c3b5ff22e42793c6e04e473065e067ec9781d49c9ea98bf5875828fde43e",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java",
+        "core/java/android/view/ViewRootImpl.java"
+      ]
+    },
+    "archive/B12/lineage-241/fix/frame-queue-241.patch": {
+      "aliases": [],
+      "sha256": "dcee611327aee617b42d42ce17448e47ea01f9c16b2947909826c80194417bfe",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-241/fix/mixed-241.patch": {
+      "aliases": [],
+      "sha256": "615c45fb748f5e4e38d3f221eebd2cb933b5a66d305a352120559388c54402d0",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-241/frame-queue-241.patch": {
+      "aliases": [],
+      "sha256": "cb6c85ec8e2cb0a0eaf8d2757e87136ad9249ba4e5ff55c07a10351d7083d16c",
+      "targets": [
+        "core/java/android/view/ViewRootImpl.java",
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/lineage-241/mixed-241.patch": {
+      "aliases": [],
+      "sha256": "cddb0cc4fa748f6c7c95adc5dffbdc42d9107f88348b4dd8ce80492fe03963de",
+      "targets": [
+        "core/java/android/view/FrameQueueRecovery.java"
+      ]
+    },
+    "archive/B12/zachowane/b12-ufs02-r6-candidate/0001-ufs-legacy-preserve-nominal-max.patch": {
+      "aliases": [
+        "archive/B12/zachowane/b12-ufs06-r1-candidate/0001-ufs-legacy-preserve-nominal-max.patch"
+      ],
+      "sha256": "b50c5e8f98f42f1aeb11fbd745b92d92e6de80cc46168a6f9f0fe402f2320171",
+      "targets": [
+        "drivers/ufs/core/ufshcd.c"
+      ]
+    },
+    "archive/B12/zachowane/b12-ufs06-r1-candidate/devfreq-get-cur-freq-fallback-local.patch": {
+      "aliases": [],
+      "sha256": "d328b98ff6d3ce586e963bebec2d8e9d0caf9917d7c416a61081f0f5a4898f70",
+      "targets": [
+        "drivers/devfreq/devfreq.c"
+      ]
+    },
+    "archive/B13-cdsp-lab-file-context.patch": {
+      "aliases": [],
+      "sha256": "557ab880165eed020067d8ab29ba7b29c14d2c72fc74ef93877c185f64b81672",
+      "targets": [
+        "sepolicy/vendor/file_contexts"
+      ]
+    },
+    "archive/B13-cdsp-pas-lifecycle-trace.patch": {
+      "aliases": [],
+      "sha256": "eecaa9639e2cd57009d8e000d3d12ac914fe4a8391d28e947f457991fde84221",
+      "targets": [
+        "drivers/remoteproc/qcom_q6v5_pas.c"
+      ]
+    },
+    "archive/B13-fastrpc-cdsp-capability-caller-timeout.patch": {
+      "aliases": [],
+      "sha256": "38a6b0fc7a8745893db198e7dad03b0a601371b89f2d86d9cf0b0c924467a248",
+      "targets": [
+        "dsp/dsp/fastrpc.c"
+      ]
+    },
+    "archive/B13-imagereader-plane-mapping.patch": {
+      "aliases": [],
+      "sha256": "7b349008a8a824f07d0351c6496a37c556f60106f398c7027b0e2296cf222efc",
+      "targets": [
+        "core/jni/android_media_ImageReader.cpp"
+      ]
+    },
+    "archive/B13-optional-cdsp-lab-instance.patch": {
+      "aliases": [],
+      "sha256": "4da37ef9a436f70f721142295517b2ff04719de4d0e2dcf2c9ecaf1debe10ef0",
+      "targets": [
+        "device_framework_matrix.xml"
+      ]
+    },
+    "archive/B13/cdsp-61866/declarations.patch": {
+      "aliases": [],
+      "sha256": "0b39024c55f33919438f2308c2645bcb20646dceae5202046667f2060e8710d6",
+      "targets": [
+        "system/etc/vintf/compatibility_matrix.device.xml",
+        "vendor/etc/vintf/manifest/manifest-pong-cdsp-lab.xml",
+        "vendor/etc/selinux/vendor_file_contexts"
+      ]
+    },
+    "archive/B14-healthd-charger-init.patch": {
+      "aliases": [],
+      "sha256": "0f362e58f381b9e9c58e1913d8be7b33a2ba235e0e1fd8d4f2cc0f8c5e58d1d0",
+      "targets": [
+        "healthd/Android.bp",
+        "healthd/charger.recovery.rc"
+      ]
+    },
+    "archive/B14-lineage-apex-container-key-map.patch": {
+      "aliases": [],
+      "sha256": "fe330b8f90b36c8cae77fa5effa06bcf82889b09b4215e5fdfca2e625eb8dde0",
+      "targets": [
+        "tools/releasetools/sign_target_files_apks.py"
+      ]
+    },
+    "archive/B14-lineage-pong-media125-bank.patch": {
+      "aliases": [],
+      "sha256": "18f484fdcf4f88e94070bbde2a12833e8d6f3686eff58004b50e8ee47f433b80",
+      "targets": [
+        "BoardConfig.mk",
+        "init/Android.bp",
+        "init/init.pong618-r7.rc"
+      ]
+    },
+    "archive/B14-lineage-pong-recovery.patch": {
+      "aliases": [],
+      "sha256": "08a170b46f92606e2f7ed6a8be170ec6d932085aff49e9f35f3c782bb37f61d2",
+      "targets": [
+        "minui/graphics.cpp",
+        "minui/graphics.h",
+        "minui/graphics_drm.cpp",
+        "minui/graphics_drm.h",
+        "recovery_ui/include/recovery_ui/screen_ui.h",
+        "recovery_ui/screen_ui.cpp"
+      ]
+    },
+    "archive/B14-pong-panel-dead-modeset.patch": {
+      "aliases": [],
+      "sha256": "280703ab8e03c341525cb2e705c2f8563490d7be6ba69d0bad67ae9516b97634",
+      "targets": [
+        "minui/graphics_drm.cpp",
+        "minui/graphics_drm.h"
+      ]
+    },
+    "archive/B14-pong-uapi-include-query.patch": {
+      "aliases": [],
+      "sha256": "bd2c63fe0ee154a3f485dfb49c16545e203ee0e6c2c99e98f5e3af1d3a1c04dc",
+      "targets": [
+        "Makefile"
+      ]
+    },
+    "archive/B14-recovery-backend-retry.patch": {
+      "aliases": [],
+      "sha256": "b51d021806ed4173b5efbb1e1254f58a36ab76885e9ff5b25b61a0e1ff08d012",
+      "targets": [
+        "minui/graphics.cpp"
+      ]
+    },
+    "archive/B14-recovery-charger-init.patch": {
+      "aliases": [],
+      "sha256": "e317862e9c16f08a0a24bf8404efd88013742cbe24e50cac239b4395708e819a",
+      "targets": [
+        "etc/init.rc"
+      ]
+    },
+    "archive/B14-recovery-crtc-fallback.patch": {
+      "aliases": [],
+      "sha256": "45bbee9c8ab6f5fb5791767227d71faad7463886eeae816496e0fd2f03808687",
+      "targets": [
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/B14-recovery-drm-scanout.patch": {
+      "aliases": [],
+      "sha256": "f48d1a02a58228daf3c185f8e3b2bf9f46c4e53958c284680bc4c90ce4f17efc",
+      "targets": [
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/B14-recovery-fb-planes.patch": {
+      "aliases": [],
+      "sha256": "f3b5ac2986f8e1603b3483c900cfdc3c42c2bf41182b75dfbd6bd43418d1264f",
+      "targets": [
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/B14-recovery-first-flip-deadline.patch": {
+      "aliases": [],
+      "sha256": "0ea34b28b5cc1635d57a8a4df8f34013575eac4aaf1b1a7815fcea7fb2af47f3",
+      "targets": [
+        "minui/graphics.h",
+        "minui/graphics.cpp",
+        "minui/graphics_drm.h",
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/B14-recovery-manual-sideload-reboot.patch": {
+      "aliases": [],
+      "sha256": "7d1d026333232661de04cf32c06db2df456a42832e11b3e554b96c6573c2f133",
+      "targets": [
+        "install/adb_install.cpp",
+        "recovery_ui/include/recovery_ui/ui.h"
+      ]
+    },
+    "archive/B14-recovery-menu-hit-test.patch": {
+      "aliases": [],
+      "sha256": "f0a0bd02a67efe7571b1276dd3707ae344873d91531cffb4f75636f25d42c885",
+      "targets": [
+        "recovery_ui/screen_ui.cpp"
+      ]
+    },
+    "archive/B14-signed-b-product.patch": {
+      "aliases": [],
+      "sha256": "edef8c20e5a5014a3be436bdab9ff605352ae1234d820b6b9bbeb8a4017228ad",
+      "targets": [
+        "BoardConfig.mk",
+        "init/Android.bp",
+        "init/init.pong618-r7.rc"
+      ]
+    },
+    "archive/B14/lineage-139/abi-141/kmod-const.patch": {
+      "aliases": [],
+      "sha256": "2017a60561b62729ffd02f1d3539115c40f96dc71915ca63338d1d5c098a190f",
+      "targets": [
+        "shared/util.c"
+      ]
+    },
+    "archive/B14/lineage-196/test-compat196.patch": {
+      "aliases": [],
+      "sha256": "757f7d57301a106717f2570c3bbd2b1bf2d8c1ed7eba65cabc60c4dfe71a883c",
+      "targets": [
+        "tools/releasetools/test_sign_target_files_apks.py"
+      ]
+    },
+    "archive/B14/lineage-204/with-late.diff": {
+      "aliases": [],
+      "sha256": "427c53117fcf848802d4cd627774ba5b42f1d6a721f9edd6ff6bdb34195a590f",
+      "targets": [
+        "minui/graphics.cpp",
+        "minui/graphics.h",
+        "minui/graphics_drm.cpp",
+        "minui/graphics_drm.h",
+        "minui/include/minui/minui.h",
+        "recovery_ui/screen_ui.cpp"
+      ]
+    },
+    "archive/B14/lineage-210/menu-handoff.patch": {
+      "aliases": [],
+      "sha256": "78539d855b2320bca809afe2692d4aa4de3bc58811afced03f0f849b802e7b65",
+      "targets": [
+        "minui/graphics.h",
+        "minui/include/minui/minui.h",
+        "minui/graphics.cpp",
+        "minui/graphics_drm.h",
+        "minui/graphics_drm.cpp",
+        "recovery_ui/screen_ui.cpp"
+      ]
+    },
+    "archive/B14/porownanie-recovery/partia-93/pause.patch": {
+      "aliases": [],
+      "sha256": "4c78d7b6cccffab8f2cdf6e28bb00e4ba0befbf3b7a87fb196f834cc1bf3b7aa",
+      "targets": [
+        "power-libperfmgr/aidl/PowerHintSession.cpp",
+        "power-libperfmgr/aidl/PowerHintSession.h",
+        "power-libperfmgr/aidl/SessionTaskMap.cpp"
+      ]
+    },
+    "archive/B14/porownanie-recovery/premodeset-5000ms-e7cab020/B14-pre-modeset-5000ms.patch": {
+      "aliases": [],
+      "sha256": "e5ec14131261de91e1bfc8c289276eddac3981b3211486fa2fc4363858aebd38",
+      "targets": [
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/B14/porownanie-recovery/recovery-settle-0r8pzyvb/B14-recovery-panel-settle.patch": {
+      "aliases": [],
+      "sha256": "7a3d8319025cd54b4ea0bd46647a237cfb335ec738d6706b05be0fb13433b169",
+      "targets": [
+        "minui/graphics_drm.cpp"
+      ]
+    },
+    "archive/LTPO-optional-AIDL-V2-instance.patch": {
+      "aliases": [],
+      "sha256": "4cf5125b8479b3577a11bc9f8bbed096b41a835726f58ee9c9e520090157f48f",
+      "targets": [
+        "device_framework_matrix.xml"
+      ]
+    }
+  },
+  "current": {
+    "bootable/recovery": {
+      "base": "1cdebe4061372e9abb5dc738002ad6c707f7c534",
+      "files_sha256": {
+        "etc/init.rc": "12ca9aacf9f1fd7e4e69cea0c0fb9b8ed18ef407be450b539e4a4d53796d6e6b",
+        "install/adb_install.cpp": "ceb93f04af23f6ed2a8e5d31315dcf6a6baf7f7a81f6b8ed674fe9d9627697e0",
+        "minui/graphics.cpp": "c28bf896d5582a852c2ae49588b38db507104ac0d971502a6e5529e2a268ba96",
+        "minui/graphics.h": "ffe8a6edc4258492e53caa9f6a7a2c9ab9d08214810c2ca35d5fde6008ba0160",
+        "minui/graphics_drm.cpp": "ed6619e21622b43b8a56c63718a837d3479168bb1a3e0889d4c690d90c6db46a",
+        "minui/graphics_drm.h": "4b517c1940ea4ba4f0ca80cadf36ed5e059976be429886461cc7a7e8a9b4eef6",
+        "minui/include/minui/minui.h": "a857eed1ede0fe9dea9cf63803ef2f4355a64acc9b5209fab10a74fc9d7e4ff7",
+        "recovery_ui/include/recovery_ui/screen_ui.h": "ccb3d151d70335c40aace9b1e7d81b6e568fdfe58bf28ea62dcd2d1fe715229b",
+        "recovery_ui/include/recovery_ui/ui.h": "4ce8b6ae906f9199acf28da6472a7e1f99b53dcd48fdb28101761131f22aa9f4",
+        "recovery_ui/screen_ui.cpp": "895081d33b8f4ff7a681ef54a9db937d99fb9760ca01dc08ea77a9c803832a7f"
+      },
+      "path": "current/bootable_recovery.patch",
+      "sha256": "6b793b8db68c26986a72d68e942bc2f579ef1ad01aeb831fc0ffa1adf948dfc5"
+    },
+    "build/make": {
+      "base": "90d006387398ae6899145e6531a304500cfa0f70",
+      "files_sha256": {
+        "tools/releasetools/sign_target_files_apks.py": "bd0de23ca3036bb6ca8269336781ffad07299ec9924ee572e7a4c8cdecf52afc"
+      },
+      "path": "current/build_make.patch",
+      "sha256": "02c021a8b8e8b0e26608bbedae10ed2dea6b9f2a4dbf3447ae2150b6bceb0236"
+    },
+    "frameworks/av": {
+      "base": "ae8bda2e78587e102674a90c4f473c5653c863dd",
+      "files_sha256": {
+        "media/libstagefright/MPEG4Writer.cpp": "69a22209bdd61b6534acd9b0af2875851f3ce9855bcdce40dbae0adb3327d8fc",
+        "media/libstagefright/MediaCodec.cpp": "7853f48aab5e3f5918375c349a2c1c64c9f1b76284b4b7af50b95247b6114b27",
+        "services/camera/libcameraservice/Android.bp": "215f6b3f739898d38c5a0b6afaba7e10e1380e6e374f50c322ceb76e9922da6b",
+        "services/camera/libcameraservice/common/Camera2ClientBase.cpp": "c990c361705cc9384dab107d0f350ffcde8b27679a8c8c810a4459b9e17f817b",
+        "services/camera/libcameraservice/common/CameraDeviceBase.h": "739f5847acddb4dccf79a7ef3a8e8433a7edd9feb9208bbee0a5899777210fdd",
+        "services/camera/libcameraservice/common/CameraProviderExtension.h": "219ce6efa0d9171dd816f6444b22972c71384d7bb6b2ce30a3289da0ed2a87b6",
+        "services/camera/libcameraservice/common/CameraProviderManager.cpp": "355bcbb7522fb57bdb9c64fb566480919ad29d31108f2697ff88b813408f214d",
+        "services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp": "d1c54168196dd224574f2fd495b37388a8927b6be0a9c127fc74db180108044f",
+        "services/camera/libcameraservice/device3/Camera3Device.cpp": "f5f7753be5e8b7d216860d8e9026561fccb9bd47d2547f2ef97bb9c119aa6297"
+      },
+      "path": "current/frameworks_av.patch",
+      "sha256": "df401dad501bca1a2265ff7721ea1eb5c06f1e344fdeb2c9757509590ceffef8"
+    },
+    "frameworks/base": {
+      "base": "d544295f8ee9eaf83fb3dbc32aee11d496712b9b",
+      "files_sha256": {
+        "core/java/android/view/Choreographer.java": "565ac94e8840c51858d04e7c87c852f294a4a67ac0793e0d0283f4a0451c6bba",
+        "core/java/android/view/FrameQueueRecovery.java": "ef8562dd71883a25305f1a960711b8423096451cb197f2eafd67934edd23cde0",
+        "core/java/android/view/ViewRootImpl.java": "0898ee6906157ddab99fc5041ae6d13f67d46d7421149d2e09954aad78d50671",
+        "core/jni/android_hardware_camera2_DngCreator.cpp": "3ba3faa22095b7b0df3adc1a3bd3d1df2086986431027b31a7a8076ba7d6fb20",
+        "core/jni/android_media_ImageReader.cpp": "2fed597e22f0d9620fa119c01fe2df346ce8a9ceddb9055e600da9cc87ea3004",
+        "libs/hostgraphics/include/ui/GraphicBuffer.h": "0e9e96d67439ed9bf384115ebfad7698ef74edc27b700ec9e91cc8f4fb5010de",
+        "libs/hwui/FrameInfo.cpp": "ced0a15b9c6510da6119981fcea91904827d976e3c3dc7c2f2bb1ea079438496",
+        "libs/hwui/tests/unit/JankTrackerTests.cpp": "5074917334532b7d332a4d1f56b67b9d95397fd2cc25c3f3d067ec9666db4e54",
+        "packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java": "09548393f79fffaa8fffe94b43df7def72fff5c419757ee22d121f81bab43d7c"
+      },
+      "path": "current/frameworks_base.patch",
+      "sha256": "337928a956e5ee993dd8cf8182a19c718406e0ab4c0cd439347dc2788e0f6af0"
+    },
+    "frameworks/native": {
+      "base": "2366c0f273df2d37a667e96c1c267d3459bf4568",
+      "files_sha256": {
+        "libs/gui/BLASTBufferQueue.cpp": "bc51b5773cda34aa2ebd75044975f07d25745ae9dc80ef7f07b3aeed8a8e6291",
+        "libs/gui/include/gui/BufferQueueProducer.h": "46283db31872e3120600a0fe5851c6e4d5cacf59202151c350927f4fdd78f40c",
+        "libs/ui/Android.bp": "90b7eebbd5df0b1d0ba3a65a91b16f0a673140d00525e2ac395eb76cd2e37b3f",
+        "libs/ui/LegacyMapper.cpp": "f734f27ff9ca90ef7bb51acae02f119a28d0fdd7a1b2483288c2eb4724d41fe4"
+      },
+      "path": "current/frameworks_native.patch",
+      "sha256": "8d5e6dc543504d353d5358c6ccb35d648a9049934e0776e1a1c8d771dc08854a"
+    },
+    "hardware/dolby": {
+      "base": "0bae4ceb87b2d3ff0bf66c592b964c0380d1c99a",
+      "files_sha256": {
+        "Android.bp": "e47015ec3b29a49d4728f1364d76af8885f6d2417a20bbb2063eea40f89d06c6",
+        "c2/service.cpp": "b7d19d3fe12e07c1572895c9342c23778751e29d047fbd0563c5fb0a216f6a16"
+      },
+      "path": "current/hardware_dolby.patch",
+      "sha256": "29d568bc91f27be707c7313b59136ca766bd2e217871a08876ff7930c569439b"
+    },
+    "hardware/google/pixel": {
+      "base": "8bd3c71cf2be40cfbe8f5a4b9bf5574ee9fbc624",
+      "files_sha256": {
+        "power-libperfmgr/libperfmgr/HintManager.cc": "0cadd1090494dc4354cf532c7d2b19982c4b191abf10708556ebc7a9e5bd5639",
+        "power-libperfmgr/libperfmgr/include/perfmgr/HintManager.h": "cf5d1f0134377b17dc18ad5f814d3827a2e0d9358513bfea23c6d84e1090616d",
+        "power-libperfmgr/libperfmgr/tests/HintManagerTest.cc": "cdfbd3e41d2957a859d3cbef341736015fd339af273bd975171931047497ad00"
+      },
+      "path": "current/hardware_google_pixel.patch",
+      "sha256": "ab6d8e9cc262399467bbef04f99141cf9ae352bc662d2539360242859975293a"
+    },
+    "hardware/lineage/interfaces": {
+      "base": "35a8a23815eb3fdca81714208211ed6bd133c1ea",
+      "files_sha256": {
+        "health/aidl/default/ChargingControl.cpp": "4c9fb6c506007e4437a265197e055dfb6e9e60ad438a51801b13c40a409aefa8",
+        "power-libperfmgr/Android.bp": "bbd230158dd41aff7b6213a5ef22d08fcd342e4473259db324d055b641d9426f",
+        "power-libperfmgr/aidl/BackgroundWorker.cpp": "b8c8e2ed6570d5e7157f3ef68c203c7300b390a0d95b658009dd442ec7b4abbe",
+        "power-libperfmgr/aidl/BackgroundWorker.h": "d86593c9e0e56f3e28d6dee239022290827bf984654998756d8f5ccf5c502b19",
+        "power-libperfmgr/aidl/ChannelGroup.cpp": "84e0ed578fe5261e2725fe672fd92a5e8fec48a9ee6059647dce62e9e8bb4a14",
+        "power-libperfmgr/aidl/Power.cpp": "b2a059e83d4062630e8b91961aa950cd0396e00cf598caa8126a5e255ccc033e",
+        "power-libperfmgr/aidl/PowerHintSession.cpp": "d903bb92e3f4d358fd90ce5fb838e477ee8abf8248ce37a9b0ecb38dcb55bfc6",
+        "power-libperfmgr/aidl/PowerHintSession.h": "083a69cb48cce569471ebe44ed5b06bcc850351fc87456a2372918618f01f26b",
+        "power-libperfmgr/aidl/PowerSessionManager.cpp": "de253975dc083011343337b105397192d91c3a998f06f18041853acf2dcb3d12",
+        "power-libperfmgr/aidl/PowerSessionManager.h": "a100d1ce23a1c68c3c6fcbbe4a9cf83b96aa73bc454d40c93a5e2c0afcfbf513",
+        "power-libperfmgr/aidl/SessionTaskMap.cpp": "759edd0eaf541b6602e16490b27f9fd02a332ddb9e6c943df9b0be122b952437",
+        "power-libperfmgr/aidl/SupportManager.cpp": "4c51f26c7fe753c36789e624247153b59493e859c38c62f4c73abd99d4d5d626",
+        "power-libperfmgr/aidl/SupportManager.h": "dfb423c717399ce29e78ba34e67cc9daf19ba66b37f8d50d6386468ac8343056",
+        "power-libperfmgr/aidl/UclampRetry.h": "61109398baf902721b5a438448c1b7f11c1ce954da00a2bbfebec751a4d217c4",
+        "power-libperfmgr/aidl/service.cpp": "d30e219d1ec4c50fce6de82b02e559d2313a8610012493efc5e7d3ce4f3f132a"
+      },
+      "path": "current/hardware_lineage_interfaces.patch",
+      "sha256": "9f0b0033cae1a0f82b9cca672023765d8ffa15169c27737faa3bfcb70491e270"
+    },
+    "hardware/qcom-caf/bootctrl": {
+      "base": "25092672e644459db328b43fd1c7c57cbff65c91",
+      "files_sha256": {
+        "gpt-utils/gpt-utils.cpp": "cdcecf8e80719e7000f73a283f245e6b967e1f5fc5ceb6c597dd318026009c91"
+      },
+      "path": "current/hardware_qcom-caf_bootctrl.mbox",
+      "sha256": "b4ff33810d1480b6c2bc51edadbdeb9655c3f718c476d837729c5f2894ffbc66"
+    },
+    "lineage-sdk": {
+      "base": "501bc2129ccd4091a0c65545212ec857ef38d722",
+      "files_sha256": {
+        "lineage/lib/main/java/org/lineageos/platform/internal/health/ChargingControlController.java": "89d7858017c5e59860526f097aecbc1b0e46ce467980cf5d2c7e0ad0f698443e"
+      },
+      "path": "current/lineage-sdk.patch",
+      "sha256": "27327c0cacf6e6d6a41da9baf733ad9912c8248720a123aa7f8eb9db3d8b570e"
+    },
+    "packages/apps/Aperture": {
+      "base": "4114d9387aae5509534bee29776edbc934c64c24",
+      "files_sha256": {
+        "app/Android.bp": "01a2391d990595f2b902cb20f8b8d975a07358701fef713393e1abe52cbaf8f2",
+        "app/build.gradle.kts": "91fe75ecf42571a7212e824430c2621a984332c47a3ed4da31dda5ce187bcea0",
+        "app/libs/Android.bp": "b6e73c1699deaa269f77ff34de39f2831f2f826115d800c9f7c21e10b5bb1d5f",
+        "app/soong/androidx/camera/core/imagecapture/FileUtil.java": "891d24626557d1f2fd9e5c62f00f84b63595d0d01bdbd6bd7730319628968047",
+        "app/src/main/java/org/lineageos/aperture/CameraActivity.kt": "24cf975a39b054275ea1acc856a5584ce24aa51b11aa43b42f3e6a929cad667c",
+        "app/src/main/java/org/lineageos/aperture/models/Camera.kt": "987250d9d9b481589ddda689da2d529485f25a215b5f9cc2f39645ed042220c2",
+        "app/src/main/java/org/lineageos/aperture/models/Event.kt": "d4c74891678ed307425e2c2762d46ed39535e1ebaea60e0002e95fe126b8fdcd",
+        "app/src/main/java/org/lineageos/aperture/models/FrameRate.kt": "940e7038f8609a73619b170e8d3836b7bdec722208819674d109cacf28c79017",
+        "app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt": "41b1be4867d71ce7351d3f7bbb99f4d5ddcf50c87a6e1318fe587103ddf6d368",
+        "app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt": "87260c0e2b41302f31da6b41154bdaddc0c3a0dbf43998bb90f59786dd13caf4",
+        "app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt": "850a8adc5e54d910221f967dc8803590919c5c74b7c6ed1d514ab4ce320c15b7",
+        "app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt": "e6ebfff16e1c48d5a871c14835b455dbb014f6c4d99354f6998f23e262d7dd10",
+        "app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java": "33608d5100e741cc2d373bab133496aad0488794b76ed6075ef6b7b4d46c63e4",
+        "app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java": "dacd1d4970b281916e8af75cb0de47a515b5bc723e94cec9cdb06550c8ac8048",
+        "app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt": "d00671ddb2868509b08ac9ab6caeb612d78066809cd8fd067f80100246dd7baf",
+        "app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt": "6a6648f4dd9490a0a458312b36c4d9ee4bc8fed986f09f3baff4073411553cbb",
+        "app/src/main/res/values-pl/pong_camera.xml": "a3ea6635a9e95f202a667a59ab14eb73c8f82ed4765caa18bd289ed9457511af",
+        "app/src/main/res/values/pong_camera.xml": "660cc12375989880e76d3307ba147ef2a24e600aee7acc42a493eef9008a779d"
+      },
+      "path": "current/packages_apps_Aperture.patch",
+      "sha256": "0a91dac2f7f5d1854c5537dc907693efeaec1ee2d14b37babc54df9ceca93ac6"
+    },
+    "packages/apps/Launcher3": {
+      "base": "b6d85347b5b85780265aca1d0044988a5f9d13dd",
+      "files_sha256": {
+        "src/com/android/launcher3/model/WorkspaceItemSpaceFinder.java": "a38d64021cbb697fc24b686824149a6a256cab4185c0815247ff175fc2aca049"
+      },
+      "path": "current/packages_apps_Launcher3.patch",
+      "sha256": "e3b0c1e5f5014f8eb4baeedb2a798e3bd4dfc3fd7c8f13d533f217d36a8fa62a"
+    },
+    "system/core": {
+      "base": "65d661b1a536701e8b118be4e9728d7b5ca727c9",
+      "files_sha256": {
+        "healthd/Android.bp": "84362b300cea69d3cda690f5994e32ed2a1405f4d4c3cedda0c2546d806f3992",
+        "healthd/charger.recovery.rc": "45c883091c01430f58213f59ebc94cbd97db7861f69b4edc10117f67acc2c685"
+      },
+      "path": "current/system_core.patch",
+      "sha256": "0f362e58f381b9e9c58e1913d8be7b33a2ba235e0e1fd8d4f2cc0f8c5e58d1d0"
+    },
+    "system/extras": {
+      "base": "378b92d7f4511cb3f23a34fecc694b9704530374",
+      "files_sha256": {
+        "partition_tools/lpunpack.cc": "95b45b1d84f9a05ca16b22dea2e4709c945770af082e85d184e6c024dbd85d4b"
+      },
+      "path": "current/system_extras.patch",
+      "sha256": "21615a52c2741abea81b629ad45c16828bc4955b7ac77781eaf667688bcfcf1b"
+    },
+    "system/fs/fs_mgr": {
+      "base": "b1dd5c6ccee0aa3019020925204ed72942a822be",
+      "files_sha256": {
+        "liblp/builder_test.cpp": "c5f666b63a4e6f99b7a726366335edd23bea9cc56e8bf0a750afa5adbafed4ea",
+        "liblp/reader.cpp": "900ef73d0441449b63693596bc56ed9bb3153b17837a78f4b191fb7de8cfa2eb",
+        "liblp/writer_test.cpp": "9ba41e2916d642ba696fd2253d40a3e22d1cc1b13ba473ecb5cc07fbb5f882d9"
+      },
+      "path": "current/system_fs_fs_mgr.patch",
+      "sha256": "6a6323711bccb09261cc7c3847b791bf1aeda0f7e6f96333ef89724acf8c4573"
+    },
+    "system/media": {
+      "base": "f150131cfd6d8dacecf86a3e0cded02d249296a4",
+      "files_sha256": {
+        "camera/src/camera_metadata.c": "a25631ba1b98d9a796e7b1ecc5b37c312e01bb2a20e7e790a7cb37e38e931e17",
+        "camera/tests/camera_metadata_tests.cpp": "609d91c1e1ef18d7593199ab76a09b042caf99750e6d54995ee0839881168f98"
+      },
+      "path": "current/system_media.patch",
+      "sha256": "4fa8361d9f0990283729d8211e0089b42bcc4a0110ed8492ff61e5a2c7ffa532"
+    },
+    "vendor/nothing/Pong": {
+      "base": "a3ad1dc26bdba7438b7251678e4fd2e26214b50c",
+      "files_sha256": {
+        "Android.bp": "df05e1c41b12005086040043be98c780e839e2a73a53bf04ef4eeaba7135fc2f",
+        "Pong-vendor.mk": "836a3446d46b06a9c89525b724f7d672a54a9558c1f638d51b4404e876f0b022",
+        "proprietary/vendor/etc/media_codecs_cape.xml": "595513e5c3118e958cea8e1b11d4bb51f7b24e95398371efff5e0456f16e919e"
+      },
+      "path": "current/vendor_nothing_Pong-metadata.patch",
+      "sha256": "d0189739ea143e2f60544b8393d8e3a2a2fbbe0fe4d001d6d8dcbfbfd7ff75d0"
+    },
+    "vendor/qcom/opensource/healthd-ext": {
+      "base": "9bdd090e6b5797d339e96b060c03412f36993554",
+      "files_sha256": {
+        "aidl/main.cpp": "3447318dc261489895e169b7667e9844814874445be6f5c4965be0e1fe08f358"
+      },
+      "path": "current/vendor_qcom_opensource_healthd-ext.patch",
+      "sha256": "834bcd03b065e43f2fcfc54bb1e94cdc171c65731f0e581523e150b484e3f29a"
+    }
+  },
+  "lab": {
+    "lab/dolby-foundation.py": "a02778bdf54303d227c5b4bbfabaa9b60a435488ddfdfa6f589d7ece61a236b6",
+    "metadata_diff": "archive/B01/lineage-246/dolby-link-246.patch"
+  }
+}
