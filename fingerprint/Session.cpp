@@ -157,18 +157,18 @@ ndk::ScopedAStatus Session::resetLockout(const HardwareAuthToken& /*hat*/) {
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Session::onPointerDown(int32_t /*pointerId*/, int32_t x, int32_t y, float minor,
+ndk::ScopedAStatus Session::onPointerDown(int32_t pointerId, int32_t x, int32_t y, float minor,
                                           float major) {
     ALOGI("onPointerDown: x=%d, y=%d, minor=%f, major=%f", x, y, minor, major);
-    mIsAod = false;
+    mUdfpsHandler.onPointerDown(pointerId, false);
 
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Session::onPointerUp(int32_t /*pointerId*/) {
+ndk::ScopedAStatus Session::onPointerUp(int32_t pointerId) {
     ALOGI("onPointerUp");
 
-    mUdfpsHandler.onFingerUp();
+    mUdfpsHandler.onPointerUp(pointerId);
 
     return ndk::ScopedAStatus::ok();
 }
@@ -176,7 +176,7 @@ ndk::ScopedAStatus Session::onPointerUp(int32_t /*pointerId*/) {
 ndk::ScopedAStatus Session::onUiReady() {
     ALOGI("onUiReady");
 
-    mUdfpsHandler.onUiReady(mIsAod);
+    mUdfpsHandler.onUiReady();
 
     return ndk::ScopedAStatus::ok();
 }
@@ -200,9 +200,10 @@ ndk::ScopedAStatus Session::detectInteractionWithContext(
 }
 
 ndk::ScopedAStatus Session::onPointerDownWithContext(const PointerContext& context) {
-    auto status = onPointerDown(context.pointerId, context.x, context.y, context.minor, context.major);
-    mIsAod = context.isAod;
-    return status;
+    ALOGI("onPointerDownWithContext: x=%f, y=%f, minor=%f, major=%f",
+          context.x, context.y, context.minor, context.major);
+    mUdfpsHandler.onPointerDown(context.pointerId, context.isAod);
+    return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::onPointerUpWithContext(const PointerContext& context) {

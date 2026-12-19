@@ -30,3 +30,6 @@ PRODUCT_BUILD_PROP_OVERRIDES += \
     DeviceProduct=Pong \
     SystemDevice=Pong \
     SystemName=Pong
+
+# Scope the two existing frame pacing flags to this product.
+PRODUCT_RELEASE_CONFIG_MAPS += device/nothing/Pong/configs/framepacing/release_config_map.textproto

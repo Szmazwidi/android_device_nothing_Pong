@@ -113,7 +113,17 @@ Return<void> SensorsSubHal::debug(const hidl_handle& fd, const hidl_vec<hidl_str
         return Void();
     }
 
-    FILE* out = fdopen(dup(fd->data[0]), "w");
+    const int copy = dup(fd->data[0]);
+    if (copy < 0) {
+        ALOGE("%s: failed to duplicate debug fd", __FUNCTION__);
+        return Void();
+    }
+    FILE* out = fdopen(copy, "w");
+    if (!out) {
+        close(copy);
+        ALOGE("%s: failed to open debug stream", __FUNCTION__);
+        return Void();
+    }
 
     if (args.size() != 0) {
         fprintf(out,

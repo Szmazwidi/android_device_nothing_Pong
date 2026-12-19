@@ -74,7 +74,12 @@ blob_fixups: blob_fixups_user_type = {
     'vendor/etc/init/vendor.qti.media.c2@1.0-service.rc': blob_fixup()
         .regex_replace(r'writepid\s+/dev/cpuset/foreground/tasks', 'task_profiles ProcessCapacityHigh HighPerformance'),
     ('vendor/etc/media_codecs_cape.xml', 'vendor/etc/media_codecs_cape_vendor.xml'): blob_fixup()
-        .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', ''),
+        .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', '')
+        .regex_replace(r'(?m)^    <Include href="media_codecs_dolby_audio\.xml" />\n', '')
+        .regex_replace(
+            r'(?m)^    <Include href="media_codecs_c2_audio\.xml" />$',
+            r'\g<0>\n    <Include href="media_codecs_dolby_audio.xml" />',
+        ),
     ('vendor/lib64/libarcsoft_dark_vision_raw.so'): blob_fixup()
         .clear_symbol_version('remote_handle_close')
         .clear_symbol_version('remote_handle_invoke')
@@ -91,8 +96,18 @@ blob_fixups: blob_fixups_user_type = {
         .add_needed('libcodec2_shim.so'),
     ('vendor/lib64/libqcrilNr.so', 'vendor/lib64/libril-db.so'): blob_fixup()
         .binary_regex_replace(rb'persist\.vendor\.radio\.poweron_opt', b'persist.vendor.radio.poweron_ign'),
-    ('vendor/lib64/libntcamallocator.so', 'vendor/lib64/vendor.noth.hardware.camera-service-impl.so'): blob_fixup()
-        .add_needed('libui_shim.so'),
+    # Keep both Nothing postproc users on the same factory HIDL ABI.
+    # An equal-size SONAME keeps .dynstr and .dynsym in their read-only load.
+    # Based on paulblazer15/device_nothing_Pong@a4400b42, adapted for Pong 6.18.
+    (
+        'vendor/lib64/libntofflinepostproc.so',
+        'vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so',
+        'vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so',
+    ): blob_fixup()
+        .binary_regex_replace(
+            rb'\x00vendor\.qti\.hardware\.camera\.postproc@1\.0\.so\x00',
+            b'\x00vendor.qti.camera.postproc@1.0-pong-oem.so\x00',
+        ),
     'system_ext/lib64/vendor.qti.hardware.qccsyshal@1.2-halimpl.so': blob_fixup()
         .replace_needed('libprotobuf-cpp-full.so', 'libprotobuf-cpp-full-21.7.so'),
     'system_ext/etc/seccomp_policy/tcmd.policy': blob_fixup()
@@ -118,6 +133,35 @@ blob_fixups: blob_fixups_user_type = {
         .replace_needed('libtinyxml2.so', 'libtinyxml2-v34.so'),
 }  # fmt: skip
 
+
+def write_camera_extensions(ctx, _packages_ctx):
+    # The AOSP advanced sample has the same module name as the stock JAR.
+    # Keep the filename referenced by system_ext/etc/permissions unchanged.
+    ctx.bp_out.write("""
+// Select PongCameraExtensions only with a working Nothing OfflineProc stack.
+// The Night processor requires offlineproc_jni and the media.offline service.
+prebuilt_etc {
+    name: "PongCameraExtensionsXml",
+    src: "proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml",
+    filename_from_src: true,
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}
+
+dex_import {
+    name: "PongCameraExtensions",
+    owner: "nothing",
+    stem: "androidx.camera.extensions.impl.advanced",
+    jars: ["proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar"],
+    system_ext_specific: true,
+    required: [
+        "PongCameraExtensionsXml",
+        "libencoderjpeg_jni",
+    ],
+}
+""")
+
+
 module = ExtractUtilsModule(
     'Pong',
     'nothing',
@@ -125,6 +169,11 @@ module = ExtractUtilsModule(
     lib_fixups=lib_fixups,
     namespace_imports=namespace_imports,
     add_firmware_proprietary_file=False,
+    skip_main_proprietary_file=True,
+)
+module.add_proprietary_file(
+    'proprietary-files.txt',
+    post_makefile_generation_fn=write_camera_extensions,
 )
 
 if __name__ == '__main__':

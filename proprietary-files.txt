@@ -236,9 +236,9 @@ vendor/lib64/vendor.qti.hardware.bluetooth_sar@1.0.so|6c7442150cb15f5ef773161556
 vendor/lib64/vendor.qti.hardware.bluetooth_sar@1.1.so|961ac00d1f53eb643c234d7c73871eb0b3bc00d4
 
 # Camera
-system_ext/etc/permissions/advancedSample_camera_extensions.xml|c3c32c0a49cbfa6c65a4b13e17efbc5069297789
+system_ext/etc/permissions/advancedSample_camera_extensions.xml;EXTRACT_ONLY|c3c32c0a49cbfa6c65a4b13e17efbc5069297789
 system_ext/etc/permissions/com.nothing.feature.xml|6c5cbbca0bcd820e5d52e12f2d549403e7ee4b95
-system_ext/framework/androidx.camera.extensions.impl.advanced.jar|ddf7eecf91bf9770641d0a5e2fbec1e2afc87f7c
+system_ext/framework/androidx.camera.extensions.impl.advanced.jar;EXTRACT_ONLY|ddf7eecf91bf9770641d0a5e2fbec1e2afc87f7c
 system_ext/lib64/libencoderjpeg_jni.so|989dfbc4d37f9f3600138130310afc75920dd6af
 vendor/bin/hw/vendor.qti.camera.provider@2.7-service_64|e6153f0cdbb8217cb221a38950b4e5a2445930ff|c38f2fb569533b245716c014995cdf1c463a17b8
 vendor/etc/camera/camerainfo.xml|4b19d326005584599d6173b4052e2279ce758cb8
@@ -697,7 +697,7 @@ vendor/lib64/libmouth_mask_detection.arcsoft.so|5bb7a99f5ee44d9ae675266b4277e4bd
 vendor/lib64/libmpbase.so|e6b51e2d501f434eea15ecdc275011d1498301ae
 vendor/lib64/libnanopb.so|352774fdd2ae9e7a8dab36c634dfbde3476e44e3
 vendor/lib64/libnoteengine.so|ac89a9b7be5348f2e88c821babde458ed4ed71de
-vendor/lib64/libntcamallocator.so|ac46580c8acc11c421c2a79db704b8e37e99e931|490ef3ae9d1578f023fa219f50df7d60bc4d1a27
+vendor/lib64/libntcamallocator.so|ac46580c8acc11c421c2a79db704b8e37e99e931
 vendor/lib64/libntcamcommonutils.so|99bf851f568d4aa1285d8720a80940997a51d8e8
 vendor/lib64/libntcamcore.so|aaac9f01a361ece3378c76c3f87236ae849ed672
 vendor/lib64/libntcamera2ndk_vendor_v1.so|1f5117372904f32fc37aa9c91c7b6bec84e07c11
@@ -711,7 +711,7 @@ vendor/lib64/libntcamthread.so|f671779fdc7640fc11cc14297b68349d234703dc
 vendor/lib64/libntcamultrahdr.so|7eb2b32a5a4fe1a2980f12bdc53d29974cbc61e6
 vendor/lib64/libntcamyuv.so|4c82adb47a481e266167e083505355ab61c64bfb
 vendor/lib64/libntf.so|0e404496c835a13ebe9ec72e0137fadc30980c69
-vendor/lib64/libntofflinepostproc.so|9dbe0e8bb7cc4ceedec812db2ab8853d3964e357
+vendor/lib64/libntofflinepostproc.so|9dbe0e8bb7cc4ceedec812db2ab8853d3964e357|c1814423898f966893c75b690209350248ba0c3d
 vendor/lib64/libomp.so|1a4c5c338cb2a8775331a5b2e2b3a5de9c1658c6
 vendor/lib64/libopencv.so|c629750abff764b3f2533d0142bbf851ed997d8b
 vendor/lib64/libopencv3a.so|0e2e61f916e7136277df34eeb41edd8158ae1e46
@@ -736,7 +736,8 @@ vendor/lib64/libthreadutils.so|11e201b21bd48610c68d86efeedd1ef1077256ad
 vendor/lib64/libubifocus.so|71b1fc2c887209b726521d9d61547fc928a06b0b
 vendor/lib64/libvideoml.so|3d19086529c0e9a55d9c85bb32aa4fa5e25b7f06
 vendor/lib64/vendor.qti.hardware.camera.aon@1.0-service-impl.so|f32e6840a17e8900543521a3b01725e031196efd
-vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so|2512413bd9e9d0253a4a1da10677443ffc47c241
+vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so|2512413bd9e9d0253a4a1da10677443ffc47c241|53bbc62a5e86bf7dee84b82dc0078f59c1443ff3
+vendor/lib64/vendor.qti.hardware.camera.postproc@1.0.so:vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so|ba60b05672367a92cabf4fe01adedbc6169391ee|0d330f910de1c8c3e119e1035d33c3ccbdc6fd66
 
 # Camera firmware
 vendor/firmware/CAMERA_ICP.b00|4e74bc14223a4ef4dfa13a3453d13cd10c7d7079
@@ -1498,7 +1499,7 @@ vendor/etc/init/vendor.qti.media.c2@1.0-service.rc|542d2ae2a92ee21dbb63716ff4939
 vendor/etc/init/vendor.qti.media.c2audio@1.0-service.rc|51841b9c67dd26b7fe82e24109f1e0a663a3e04a
 vendor/etc/media_cape/video_system_specs.json|483c0b51832f9c6d24fa0a1e7a61a0d00c94752a
 vendor/etc/media_codecs_c2_audio.xml|96a01590c621f86a627cccbb4074c17700a31734
-vendor/etc/media_codecs_cape.xml|a405c7ef0b8508fc9cbda2fb3c84a46d07d38e47|66348ca4ee32ad7b37ad4e53c16b945b06661aa6
+vendor/etc/media_codecs_cape.xml|a405c7ef0b8508fc9cbda2fb3c84a46d07d38e47|a0a2f49f84dd04c4ac27b8b14835dee763344f1e
 vendor/etc/media_codecs_performance_cape.xml|94d09e6ccda6b7fda07a613c0c3a3d9c3263e210
 vendor/etc/media_codecs_performance_cape_vendor.xml|fa80e9bbe2c4cdbeb2d6306b42e82803821d68e6
 vendor/etc/media_profiles.xml|eaf6421cbcf17529c89d2632fd7e97cfe9eec8d6

@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <log/log.h>
 
+#include <cmath>
 #include <thread>
 
 #include "aac_vibra_function.h"
@@ -174,6 +175,8 @@ ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_retu
 }
 
 ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
+    if (!std::isfinite(amplitude) || amplitude <= 0.0f || amplitude > 1.0f)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
     uint8_t tmp = (uint8_t)(amplitude * 0xff);
 
     int32_t ret = aac_vibra_setAmplitude(tmp);

@@ -21,6 +21,8 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -64,6 +66,7 @@ class Sensor {
     virtual void run();
     virtual std::vector<Event> readEvents();
     static void startThread(Sensor* sensor);
+    void stopAndJoin(int wakeFd);
 
     bool isWakeUpSensor();
 
@@ -72,7 +75,8 @@ class Sensor {
     int64_t mLastSampleTimeNs;
     SensorInfo mSensorInfo;
 
-    std::atomic_bool mStopThread;
+    std::atomic_bool mStopThread{false};
+    uint64_t mPollGeneration = 0; // guarded by mRunMutex
     std::condition_variable mWaitCV;
     std::mutex mRunMutex;
     std::thread mRunThread;
