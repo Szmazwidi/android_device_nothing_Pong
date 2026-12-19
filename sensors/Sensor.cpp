@@ -20,10 +20,42 @@
 #include <log/log.h>
 #include <utils/SystemClock.h>
 
+#include <cerrno>
+#include <climits>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 
 namespace {
+
+static void wakePoll(int fd) {
+    if (fd < 0) return;
+    const char value = '1';
+    ssize_t rc;
+    do { rc = write(fd, &value, sizeof(value)); } while (rc < 0 && errno == EINTR);
+    // EAGAIN means a previous notification is already pending.
+    if (rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+        ALOGE("failed to wake sensor poll: %d", errno);
+}
+
+static void drainPoll(int fd) {
+    char buffer[128];
+    for (;;) {
+        const ssize_t rc = read(fd, buffer, sizeof(buffer));
+        if (rc > 0 || (rc < 0 && errno == EINTR)) continue;
+        return;
+    }
+}
+
+static void closePollFds(int* wakePipe, int& pollFd) {
+    for (int i = 0; i < 2; ++i) {
+        if (wakePipe[i] >= 0) close(wakePipe[i]);
+        wakePipe[i] = -1;
+    }
+    if (pollFd >= 0) close(pollFd);
+    pollFd = -1;
+}
 
 static bool readBool(int fd) {
     char c;
@@ -41,33 +73,47 @@ static bool readBool(int fd) {
         return false;
     }
 
-    return c != '0';
+    return c == '1';
+}
+
+static bool parseFpState(const char* buffer, int& screenX, int& screenY) {
+    long values[3];
+    const char* cursor = buffer;
+    for (int i = 0; i < 3; ++i) {
+        char* end = nullptr;
+        errno = 0;
+        values[i] = std::strtol(cursor, &end, 10);
+        if (errno != 0 || end == cursor || values[i] < 0 || values[i] > 65535)
+            return false;
+        if (i < 2) {
+            if (*end != ',') return false;
+            cursor = end + 1;
+        } else {
+            if (*end == '\n') ++end;
+            if (*end != '\0' || values[i] > 1) return false;
+        }
+    }
+    if (values[2] != 1) return false;
+    screenX = static_cast<int>(values[0]);
+    screenY = static_cast<int>(values[1]);
+    return true;
 }
 
 static bool readFpState(int fd, int& screenX, int& screenY) {
     char buffer[512];
-    int state = 0;
-    int rc;
-
-    rc = lseek(fd, 0, SEEK_SET);
-    if (rc) {
-        ALOGE("failed to seek: %d", rc);
+    const off_t offset = lseek(fd, 0, SEEK_SET);
+    if (offset != 0) {
+        ALOGE("failed to seek fp state");
         return false;
     }
-
-    rc = read(fd, &buffer, sizeof(buffer));
-    if (rc < 0) {
-        ALOGE("failed to read state: %d", rc);
+    const ssize_t count = read(fd, buffer, sizeof(buffer) - 1);
+    if (count <= 0 || count == static_cast<ssize_t>(sizeof(buffer) - 1) ||
+        std::memchr(buffer, '\0', static_cast<size_t>(count))) {
+        ALOGE("failed to read complete fp state");
         return false;
     }
-
-    rc = sscanf(buffer, "%d,%d,%d", &screenX, &screenY, &state);
-    if (rc < 0) {
-        ALOGE("failed to parse fp state: %d", rc);
-        return false;
-    }
-
-    return state > 0;
+    buffer[count] = '\0';
+    return parseFpState(buffer, screenX, screenY);
 }
 
 }  // anonymous namespace
@@ -103,19 +149,24 @@ Sensor::Sensor(int32_t sensorHandle, ISensorsEventCallback* callback)
     mSensorInfo.fifoMaxEventCount = 0;
     mSensorInfo.requiredPermission = "";
     mSensorInfo.flags = 0;
-    mRunThread = std::thread(startThread, this);
+    // Concrete subclasses start their worker after all poll resources exist.
 }
 
 Sensor::~Sensor() {
-    // Ensure that lock is unlocked before calling mRunThread.join() or a
-    // deadlock will occur.
+    stopAndJoin(-1);
+}
+
+void Sensor::stopAndJoin(int wakeFd) {
     {
         std::unique_lock<std::mutex> lock(mRunMutex);
         mStopThread = true;
         mIsEnabled = false;
+        ++mPollGeneration;
         mWaitCV.notify_all();
+        wakePoll(wakeFd);
     }
-    mRunThread.join();
+    // Worker may need mRunMutex after poll returns. Never join under it.
+    if (mRunThread.joinable()) mRunThread.join();
 }
 
 const SensorInfo& Sensor::getSensorInfo() const {
@@ -255,14 +306,14 @@ UdfpsSensor::UdfpsSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
 
     int rc;
 
-    rc = pipe(mWaitPipeFd);
+    rc = pipe2(mWaitPipeFd, O_NONBLOCK | O_CLOEXEC);
     if (rc < 0) {
         mWaitPipeFd[0] = -1;
         mWaitPipeFd[1] = -1;
         ALOGE("failed to open wait pipe: %d", rc);
     }
 
-    mPollFd = open("/sys/devices/platform/goodix_ts.0/fp_state", O_RDONLY);
+    mPollFd = open("/sys/devices/platform/goodix_ts.0/fp_state", O_RDONLY | O_CLOEXEC);
     if (mPollFd < 0) {
         ALOGE("failed to open poll fd: %d", mPollFd);
     }
@@ -281,26 +332,33 @@ UdfpsSensor::UdfpsSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
             .fd = mPollFd,
             .events = POLLERR | POLLPRI,
     };
+    mRunThread = std::thread(startThread, this);
 }
 
 UdfpsSensor::~UdfpsSensor() {
-    interruptPoll();
+    stopAndJoin(mWaitPipeFd[1]);
+    closePollFds(mWaitPipeFd, mPollFd);
 }
 
 void UdfpsSensor::activate(bool enable) {
     std::lock_guard<std::mutex> lock(mRunMutex);
 
-    if (mIsEnabled != enable) {
+    if (!mStopThread && mIsEnabled != enable) {
         mIsEnabled = enable;
-
+        ++mPollGeneration;
         interruptPoll();
         mWaitCV.notify_all();
     }
 }
 
 void UdfpsSensor::setOperationMode(OperationMode mode) {
-    Sensor::setOperationMode(mode);
-    interruptPoll();
+    std::lock_guard<std::mutex> lock(mRunMutex);
+    if (!mStopThread && mMode != mode) {
+        mMode = mode;
+        ++mPollGeneration;
+        interruptPoll();
+        mWaitCV.notify_all();
+    }
 }
 
 void UdfpsSensor::run() {
@@ -312,23 +370,34 @@ void UdfpsSensor::run() {
                 return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
             });
         } else {
-            // Cannot hold lock while polling.
+            // Drain stale notifications before taking the generation snapshot.
+            drainPoll(mWaitPipeFd[0]);
+            const uint64_t generation = mPollGeneration;
             runLock.unlock();
-            int rc = poll(mPolls, 2, -1);
+            const int rc = poll(mPolls, 2, -1);
+            const int pollError = errno;
             runLock.lock();
 
+            if (mStopThread) break;
             if (rc < 0) {
-                ALOGE("failed to poll: %d", rc);
+                if (pollError == EINTR) continue;
+                ALOGE("failed to poll: %d", pollError);
                 mStopThread = true;
                 continue;
             }
-
-            if (mPolls[1].revents == mPolls[1].events && readFpState(mPollFd, mScreenX, mScreenY)) {
+            if ((mPolls[0].revents & (POLLERR | POLLHUP | POLLNVAL)) ||
+                (mPolls[1].revents & (POLLHUP | POLLNVAL))) {
+                ALOGE("sensor poll descriptor failed");
+                mStopThread = true;
+                continue;
+            }
+            if (mPolls[0].revents & POLLIN) drainPoll(mWaitPipeFd[0]);
+            // A disable/re-enable or mode switch may happen during poll.
+            if (!mIsEnabled || mMode != OperationMode::NORMAL ||
+                generation != mPollGeneration) continue;
+            if ((mPolls[1].revents & (POLLPRI | POLLERR)) && readFpState(mPollFd, mScreenX, mScreenY)) {
                 mIsEnabled = false;
                 mCallback->postEvents(readEvents(), isWakeUpSensor());
-            } else if (mPolls[0].revents == mPolls[0].events) {
-                char buf;
-                read(mWaitPipeFd[0], &buf, sizeof(buf));
             }
         }
     }
@@ -347,10 +416,7 @@ std::vector<Event> UdfpsSensor::readEvents() {
 }
 
 void UdfpsSensor::interruptPoll() {
-    if (mWaitPipeFd[1] < 0) return;
-
-    char c = '1';
-    write(mWaitPipeFd[1], &c, sizeof(c));
+    wakePoll(mWaitPipeFd[1]);
 }
 
 SingleTapSensor::SingleTapSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
@@ -368,14 +434,14 @@ SingleTapSensor::SingleTapSensor(int32_t sensorHandle, ISensorsEventCallback* ca
 
     int rc;
 
-    rc = pipe(mWaitPipeFd);
+    rc = pipe2(mWaitPipeFd, O_NONBLOCK | O_CLOEXEC);
     if (rc < 0) {
         mWaitPipeFd[0] = -1;
         mWaitPipeFd[1] = -1;
         ALOGE("failed to open wait pipe: %d", rc);
     }
 
-    mPollFd = open("/sys/devices/platform/goodix_ts.0/single_tap", O_RDONLY);
+    mPollFd = open("/sys/devices/platform/goodix_ts.0/single_tap", O_RDONLY | O_CLOEXEC);
     if (mPollFd < 0) {
         ALOGE("failed to open poll fd: %d", mPollFd);
     }
@@ -394,26 +460,33 @@ SingleTapSensor::SingleTapSensor(int32_t sensorHandle, ISensorsEventCallback* ca
             .fd = mPollFd,
             .events = POLLERR | POLLPRI,
     };
+    mRunThread = std::thread(startThread, this);
 }
 
 SingleTapSensor::~SingleTapSensor() {
-    interruptPoll();
+    stopAndJoin(mWaitPipeFd[1]);
+    closePollFds(mWaitPipeFd, mPollFd);
 }
 
 void SingleTapSensor::activate(bool enable) {
     std::lock_guard<std::mutex> lock(mRunMutex);
 
-    if (mIsEnabled != enable) {
+    if (!mStopThread && mIsEnabled != enable) {
         mIsEnabled = enable;
-
+        ++mPollGeneration;
         interruptPoll();
         mWaitCV.notify_all();
     }
 }
 
 void SingleTapSensor::setOperationMode(OperationMode mode) {
-    Sensor::setOperationMode(mode);
-    interruptPoll();
+    std::lock_guard<std::mutex> lock(mRunMutex);
+    if (!mStopThread && mMode != mode) {
+        mMode = mode;
+        ++mPollGeneration;
+        interruptPoll();
+        mWaitCV.notify_all();
+    }
 }
 
 void SingleTapSensor::run() {
@@ -425,23 +498,34 @@ void SingleTapSensor::run() {
                 return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
             });
         } else {
-            // Cannot hold lock while polling.
+            // Drain stale notifications before taking the generation snapshot.
+            drainPoll(mWaitPipeFd[0]);
+            const uint64_t generation = mPollGeneration;
             runLock.unlock();
-            int rc = poll(mPolls, 2, -1);
+            const int rc = poll(mPolls, 2, -1);
+            const int pollError = errno;
             runLock.lock();
 
+            if (mStopThread) break;
             if (rc < 0) {
-                ALOGE("failed to poll: %d", rc);
+                if (pollError == EINTR) continue;
+                ALOGE("failed to poll: %d", pollError);
                 mStopThread = true;
                 continue;
             }
-
-            if (mPolls[1].revents == mPolls[1].events && readBool(mPollFd)) {
+            if ((mPolls[0].revents & (POLLERR | POLLHUP | POLLNVAL)) ||
+                (mPolls[1].revents & (POLLHUP | POLLNVAL))) {
+                ALOGE("sensor poll descriptor failed");
+                mStopThread = true;
+                continue;
+            }
+            if (mPolls[0].revents & POLLIN) drainPoll(mWaitPipeFd[0]);
+            // A disable/re-enable or mode switch may happen during poll.
+            if (!mIsEnabled || mMode != OperationMode::NORMAL ||
+                generation != mPollGeneration) continue;
+            if ((mPolls[1].revents & (POLLPRI | POLLERR)) && readBool(mPollFd)) {
                 mIsEnabled = false;
                 mCallback->postEvents(readEvents(), isWakeUpSensor());
-            } else if (mPolls[0].revents == mPolls[0].events) {
-                char buf;
-                read(mWaitPipeFd[0], &buf, sizeof(buf));
             }
         }
     }
@@ -470,14 +554,28 @@ void SingleTapSensor::readCoordinates(float* x, float* y) {
     std::string line;
     unsigned int rawX = 0, rawY = 0;
 
+    bool haveX = false, haveY = false, malformed = false;
     while (std::getline(file, line)) {
-        if (line.rfind("x:", 0) == 0) {
-            rawX = std::stoul(line.substr(2), nullptr, 16);
-        } else if (line.rfind("y:", 0) == 0) {
-            rawY = std::stoul(line.substr(2), nullptr, 16);
+        if (line.rfind("x:", 0) != 0 && line.rfind("y:", 0) != 0)
+            continue;
+        const char* start = line.c_str() + 2;
+        char* end = nullptr;
+        errno = 0;
+        const unsigned long value = std::strtoul(start, &end, 16);
+        if (errno != 0 || end == start || end != line.c_str() + line.size() ||
+            value > 65535 || *start == '-') {
+            malformed = true;
+            break;
         }
+        if (line[0] == 'x') { rawX = static_cast<unsigned int>(value); haveX = true; }
+        else { rawY = static_cast<unsigned int>(value); haveY = true; }
     }
-
+    if (malformed || !haveX || !haveY || file.bad()) {
+        ALOGW("Invalid single tap coordinates");
+        *x = 0;
+        *y = 0;
+        return;
+    }
     *x = static_cast<float>(rawX);
     *y = static_cast<float>(rawY);
 }
@@ -490,10 +588,7 @@ void SingleTapSensor::fillEventData(Event& event) {
 }
 
 void SingleTapSensor::interruptPoll() {
-    if (mWaitPipeFd[1] < 0) return;
-
-    char c = '1';
-    write(mWaitPipeFd[1], &c, sizeof(c));
+    wakePoll(mWaitPipeFd[1]);
 }
 
 }  // namespace implementation

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pong integration by Szmazwidi and Codex.
+aconfig_values {
+    name: "aconfig-values-pong-framepacing",
+    package: "android.view.flags",
+    srcs: [
+        "buffer_stuffing_multi_recovery_flag_values.textproto",
+        "buffer_stuffing_recovery_threshold_flag_values.textproto",
+    ],
+}
+
+aconfig_value_set {
+    name: "aconfig_value_set-pong-framepacing",
+    values: ["aconfig-values-pong-framepacing"],
+}

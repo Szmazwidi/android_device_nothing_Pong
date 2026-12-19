@@ -28,22 +28,40 @@ UdfpsHandler::~UdfpsHandler() {
     mThread.join();
 }
 
-void UdfpsHandler::onUiReady(bool waitForIllumination) {
+void UdfpsHandler::onPointerDown(int32_t pointerId, bool waitForIllumination) {
     std::lock_guard<std::mutex> lock(mMutex);
-    if (mFingerDown) return;
+    if (mActivePointer == pointerId) return;
+    if (mActivePointer) clearPointerLocked();
+    mActivePointer = pointerId;
+    mWaitForIllumination = waitForIllumination;
+}
 
-    mFingerDown = true;
+void UdfpsHandler::onPointerUp(int32_t pointerId) {
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (mActivePointer == pointerId) clearPointerLocked();
+}
+
+void UdfpsHandler::onUiReady() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (!mActivePointer || mFingerDown || mPending) return;
+
     ++mRequestId;
-    if (waitForIllumination) {
+    if (mWaitForIllumination) {
         mPending = true;
         mCondition.notify_all();
     } else {
+        mFingerDown = true;
         mSetFingerDown(true);
     }
 }
 
 void UdfpsHandler::onFingerUp() {
     std::lock_guard<std::mutex> lock(mMutex);
+    clearPointerLocked();
+}
+
+void UdfpsHandler::clearPointerLocked() {
+    mActivePointer.reset();
     mFingerDown = false;
     mPending = false;
     ++mRequestId;
@@ -61,8 +79,13 @@ void UdfpsHandler::run() {
         const auto requestId = mRequestId;
         while (!mStopped && mPending && requestId == mRequestId) {
             int ready = 0;
+            lock.unlock();
             std::ifstream state(mReadyPath);
-            if (!(state >> ready)) {
+            const bool readOk = static_cast<bool>(state >> ready);
+            lock.lock();
+            if (mStopped || !mPending || requestId != mRequestId) break;
+
+            if (!readOk) {
                 ALOGE("Unable to read FOD illumination state from %s", mReadyPath.c_str());
                 mPending = false;
                 break;
@@ -70,6 +93,7 @@ void UdfpsHandler::run() {
 
             if (ready == 1) {
                 mPending = false;
+                mFingerDown = true;
                 mSetFingerDown(true);
                 break;
             }

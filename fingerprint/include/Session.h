@@ -100,7 +100,6 @@ private:
     // Binder death handler.
     AIBinder_DeathRecipient* mDeathRecipient;
 
-    bool mIsAod = false;
     UdfpsHandler mUdfpsHandler;
 };
 

@@ -84,7 +84,7 @@ on property:vendor.post_boot.parsed=1
     setprop kernel.sched_util_clamp_min_rt_default 128
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 128
 
-    write /dev/cpuctl/top-app/cpu.uclamp.min 15
+    # Power HAL owns the top-app minimum, including its idle value.
     write /dev/cpuctl/background/cpu.uclamp.max 80
     write /dev/cpuctl/system-background/cpu.uclamp.max 40
     write /dev/cpuctl/nnapi-hal/cpu.uclamp.min 2

@@ -29,6 +29,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
+        android:name=".DeviceExtrasApplication"
         android:label="@string/device_title"
         android:persistent="true"
 	android:defaultToDeviceProtectedStorage="true"
@@ -44,11 +45,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </receiver>
-
-        <activity
-            android:name="org.neoteric.device.DeviceExtras"
-            android:exported="true" 
-            android:theme="@style/Theme.SubSettingsBase.Expressive"/>
 
         <!-- DeviceExtras -->
         <activity
@@ -74,6 +70,12 @@
                 android:name="com.android.settings.summary"
                 android:resource="@string/device_summary" />
         </activity>
+
+        <!-- Keep the historical component name without loading a non-existent class. -->
+        <activity-alias
+            android:name="org.neoteric.device.DeviceExtras"
+            android:exported="true"
+            android:targetActivity="org.neoteric.device.DeviceExtras.DeviceExtrasActivity" />
 
         <!-- Thermal Limiter app picker -->
         <activity

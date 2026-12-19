@@ -82,7 +82,7 @@ BOARD_BOOTCONFIG := \
     androidboot.memcg=1 \
     androidboot.usbcontroller=a600000.dwc3
 
-# Kernel version: 6.18 (prebuilt android17-6.18 from device/nothing/Pong-kernel) or 5.10 (built here)
+# Kernel version: use the signed Goodix195 module bank for 6.18 or build 5.10 from source.
 TARGET_PONG_KERNEL ?= 6.18
 
 TARGET_KERNEL_CLANG_VERSION := r563880c
@@ -103,7 +103,18 @@ TARGET_KERNEL_CONFIG := \
     vendor/debugfs.config
 
 ifeq ($(TARGET_PONG_KERNEL),6.18)
-KERNEL_PREBUILT_DIR := device/nothing/Pong-kernel
+PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-goodix195
+KERNEL_PREBUILT_DIR := $(PONG_618_PREBUILT_DIR)
+# R7 banks use the R7 UCSI init and separate early and late module options.
+PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
+ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/Image),)
+$(error Missing 6.18 kernel inputs in $(KERNEL_PREBUILT_DIR))
+endif
+$(call soong_config_set_bool,pong,r7_ucsi_init,true)
+else
+$(call soong_config_set_bool,pong,r7_ucsi_init,false)
+endif
 TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(KERNEL_PREBUILT_DIR)/Image
 BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_PREBUILT_DIR)/dtb
@@ -114,11 +125,16 @@ BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(KERNEL_PREBUILT_DIR)/modules/*.ko)
 BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load))
 # No vendor_dlkm blocklist: the stock vendor_modprobe.sh never sets vendor.all.modules.ready
 # when it holds only comments.
+ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_dlkm
+BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_boot
+else
 BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options
+BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)
+endif
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(addprefix $(KERNEL_PREBUILT_DIR)/modules/,$(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.list.vendor_boot)))
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.vendor_boot))
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_BLOCKLIST_FILE := $(KERNEL_PREBUILT_DIR)/modules.blocklist
-BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)
 BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.recovery))
 BOARD_DO_NOT_STRIP_VENDOR_MODULES := true
 BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES := true
@@ -253,7 +269,6 @@ SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
 
 # Verified Boot
 BOARD_AVB_ENABLE := true
-BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
 BOARD_MOVE_GSI_AVB_KEYS_TO_VENDOR_BOOT := true
 
 BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
