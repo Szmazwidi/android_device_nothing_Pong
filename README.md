@@ -1,5 +1,7 @@
 # Pong · Android 17 / LineageOS 24.0 · Linux 6.18.66
 
+[Szmazwidi](https://github.com/Szmazwidi) and OpenAI Codex co-develop this port. See the [commit-by-commit credits](docs/PONG-AUTHORS.md).
+
 This development tree consolidates work by Szmazwidi, OpenAI Codex and
 the original contributors below. It selects the Goodix195 bank. The source
 snapshot does not distribute firmware, device images, keys or proprietary
@@ -7,8 +9,8 @@ libraries. The earlier DerpFest manifests below describe historical builds.
 
 | Component | Source |
 | --- | --- |
-| Common kernel with PROBE174 and PM177 | [kernel](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/18f955e30e11583caa2934b5756e1e9b9312465b) |
-| PANEL178, Goodix and the R7 module inputs | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/baf7c477e97d170872e828e24780f502be3b4940) |
+| Common kernel with PROBE174 and PM177 | [kernel](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/db40edb0810912b6c71ae3f3ade2b2dd6d9dae16) |
+| PANEL178, Goodix and the R7 module inputs | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/c1bff12ae96d36cd7307070d9a894a4b1fb2760a) |
 | Current Android changes | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
 
