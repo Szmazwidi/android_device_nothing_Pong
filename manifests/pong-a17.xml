@@ -9,9 +9,9 @@
         name="Szmazwidi/android_device_nothing_Pong"
         path="device/nothing/Pong"
         remote="github-pong"
-        revision="lineage-24.0"
-        upstream="lineage-24.0"
-        dest-branch="lineage-24.0" />
+        revision="3e84d58862728242c8802d785df6c21eec414ed8"
+        upstream="refs/tags/archive/lineage-24.0"
+        dest-branch="pong-a17-6.18.66-lineage" />
 
     <project
         name="Szmazwidi/android_vendor_nothing_Pong"
