@@ -1,0 +1,2695 @@
+diff --git a/app/Android.bp b/app/Android.bp
+index b24f01446ae106922849175420bb0e5464605f1b..54d6dfc9bb2ee525a7a7c43518ef4275f97d2541 100644
+--- a/app/Android.bp
++++ b/app/Android.bp
+@@ -7,10 +7,35 @@ package {
+     default_applicable_licenses: ["Android-Apache-2.0"],
+ }
+ 
++// Compile the local CameraX fix once. The AAR remains an unmodified input.
++// Stop on a dependency change so a new FileUtil gets reviewed before replacement.
++genrule {
++    name: "Aperture_camera_core_without_FileUtil",
++    srcs: ["libs/androidx/camera/camera-core/1.7.0-rc01/camera-core-1.7.0-rc01.aar"],
++    out: ["camera-core.aar"],
++    tools: [
++        "merge_zips",
++        "soong_zip",
++        "zip2zip",
++    ],
++    cmd: "echo '3ea56119bf58e6c3b953809525ba100fecf595ecb01830b7f94fe105807c2488  $(in)' | sha256sum -c - && " +
++        "unzip -p $(in) classes.jar > $(genDir)/original.jar && " +
++        "$(location zip2zip) -i $(genDir)/original.jar -o $(genDir)/classes.jar " +
++        "-x androidx/camera/core/imagecapture/FileUtil.class && " +
++        "$(location soong_zip) -o $(genDir)/code.zip -C $(genDir) -f $(genDir)/classes.jar && " +
++        "$(location zip2zip) -i $(in) -o $(genDir)/resources.zip -x classes.jar && " +
++        "$(location merge_zips) $(out) $(genDir)/resources.zip $(genDir)/code.zip",
++}
++
+ android_app {
+     name: "Aperture",
+ 
+-    srcs: ["src/main/java/**/*.kt"],
++    srcs: [
++        "soong/androidx/camera/core/imagecapture/FileUtil.java",
++        "src/main/java/**/*.kt",
++        "src/main/java/org/lineageos/aperture/utils/PongJpegSession.java",
++        "src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java",
++    ],
+     resource_dirs: ["src/main/res"],
+     manifest: "src/main/AndroidManifest.xml",
+ 
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 73f656fdb4d4d3b87d462b2a18e963dd6ded493c..434325c1f3cb16b6918d3dae5f6c7302b20c44aa 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -121,3 +121,19 @@ configure<GenerateBpPluginExtension> {
+         }
+     }
+ }
++
++// Keep the Soong import in sync when app:generateBp recreates app/libs.
++// Fail on a new CameraX dependency until the local source has been rebased.
++val cameraBlueprint = layout.projectDirectory.file("libs/Android.bp")
++tasks.matching { it.name == "generateBp" }.configureEach {
++    doLast {
++        val file = cameraBlueprint.asFile
++        val generated = file.readText()
++        val upstream = """aars: ["androidx/camera/camera-core/1.7.0-rc01/camera-core-1.7.0-rc01.aar"],"""
++        val local = """aars: [":Aperture_camera_core_without_FileUtil"],"""
++        check(generated.split(upstream, local).size == 2) {
++            "Review the CameraX FileUtil fix against the new camera-core dependency"
++        }
++        if (upstream in generated) file.writeText(generated.replace(upstream, local))
++    }
++}
+diff --git a/app/libs/Android.bp b/app/libs/Android.bp
+index f86f8edf3b4a413baca51ebd651eff494c656201..efc10c8f9424da8a2b23d7cf740473c3263ed123 100644
+--- a/app/libs/Android.bp
++++ b/app/libs/Android.bp
+@@ -72,7 +72,7 @@ android_library_import {
+ 
+ android_library_import {
+     name: "Aperture_androidx.camera_camera-core",
+-    aars: ["androidx/camera/camera-core/1.7.0-rc01/camera-core-1.7.0-rc01.aar"],
++    aars: [":Aperture_camera_core_without_FileUtil"],
+     sdk_version: "36",
+     min_sdk_version: "26",
+     apex_available: [
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index 5d3c6fad07512f827fd9c99db56c473cc09ff9d2..87e1b635850f579245a5deadb578664e16127663 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -10,11 +10,14 @@ import android.app.KeyguardManager
+ import android.content.ClipData
+ import android.content.Intent
+ import android.content.pm.ActivityInfo
+-import android.graphics.BitmapFactory
++import android.content.pm.PackageManager
+ import android.graphics.Color
+ import android.graphics.Rect
+ import android.graphics.drawable.AnimatedVectorDrawable
+ import android.graphics.drawable.ColorDrawable
++import android.hardware.camera2.CameraAccessException
++import android.hardware.camera2.CameraManager
++import android.hardware.camera2.CaptureRequest
+ import android.icu.text.DecimalFormat
+ import android.net.Uri
+ import android.os.Build
+@@ -27,6 +30,7 @@ import android.util.Log
+ import android.view.GestureDetector
+ import android.view.KeyEvent
+ import android.view.MotionEvent
++import android.view.ViewConfiguration
+ import android.view.ViewGroup
+ import android.view.WindowManager
+ import android.widget.Button
+@@ -35,8 +39,10 @@ import android.widget.ImageButton
+ import android.widget.ImageView
+ import android.widget.Toast
+ import androidx.activity.enableEdgeToEdge
++import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.activity.viewModels
+ import androidx.appcompat.app.AppCompatActivity
++import androidx.camera.camera2.interop.Camera2CameraInfo
+ import androidx.camera.camera2.interop.CaptureRequestOptions
+ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+ import androidx.camera.core.AspectRatio
+@@ -46,6 +52,7 @@ import androidx.camera.core.MirrorMode
+ import androidx.camera.core.resolutionselector.AspectRatioStrategy
+ import androidx.camera.core.resolutionselector.ResolutionSelector
+ import androidx.camera.extensions.ExtensionMode
++import androidx.camera.lifecycle.ProcessCameraProvider
+ import androidx.camera.video.Quality
+ import androidx.camera.video.QualitySelector
+ import androidx.camera.video.VideoRecordEvent
+@@ -56,6 +63,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
+ import androidx.cardview.widget.CardView
+ import androidx.constraintlayout.widget.ConstraintLayout
+ import androidx.core.content.ContextCompat
++import androidx.core.util.toRange
+ import androidx.core.view.ViewCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -65,6 +73,8 @@ import androidx.core.view.isInvisible
+ import androidx.core.view.isVisible
+ import androidx.core.view.updateLayoutParams
+ import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.LiveData
++import androidx.lifecycle.asFlow
+ import androidx.lifecycle.lifecycleScope
+ import androidx.lifecycle.repeatOnLifecycle
+ import coil3.load
+@@ -73,14 +83,22 @@ import coil3.request.error
+ import coil3.request.fallback
+ import coil3.size.Scale
+ import coil3.video.VideoFrameDecoder
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
+ import com.google.android.material.snackbar.Snackbar
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChangedBy
++import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.guava.await
++import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.runInterruptible
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.lineageos.aperture.ext.camera2CameraControl
+ import org.lineageos.aperture.ext.flashMode
+ import org.lineageos.aperture.ext.mapToRange
+@@ -107,10 +125,12 @@ import org.lineageos.aperture.models.CameraMode
+ import org.lineageos.aperture.models.CameraState
+ import org.lineageos.aperture.models.Event
+ import org.lineageos.aperture.models.FlashMode
++import org.lineageos.aperture.models.FrameRate
+ import org.lineageos.aperture.models.GestureAction
+ import org.lineageos.aperture.models.GridMode
+ import org.lineageos.aperture.models.HardwareKey
+ import org.lineageos.aperture.models.MediaType
++import org.lineageos.aperture.models.NativeJpegFilter
+ import org.lineageos.aperture.models.Permission
+ import org.lineageos.aperture.models.PermissionState
+ import org.lineageos.aperture.models.PhotoOutputFormat
+@@ -135,10 +155,13 @@ import org.lineageos.aperture.ui.views.VerticalSlider
+ import org.lineageos.aperture.utils.ExifUtils
+ import org.lineageos.aperture.utils.GoogleLensUtils
+ import org.lineageos.aperture.utils.PermissionsManager
++import org.lineageos.aperture.utils.PongHighSpeed
++import org.lineageos.aperture.utils.PongJpegSession
+ import org.lineageos.aperture.utils.ShortcutsUtils
++import org.lineageos.aperture.utils.StorageUtils
+ import org.lineageos.aperture.viewmodels.CameraViewModel
+ import java.io.ByteArrayInputStream
+-import java.io.FileNotFoundException
++import java.io.IOException
+ import java.io.InputStream
+ import kotlin.math.abs
+ import kotlin.reflect.safeCast
+@@ -148,6 +171,17 @@ import androidx.camera.core.CameraState as CameraXCameraState
+ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     // View models
+     private val viewModel by viewModels<CameraViewModel>()
++    private var highSpeedSession: PongHighSpeed? = null
++    private var closingHighSpeed: LiveData<CameraXCameraState>? = null
++    private var cameraOptionsJob: Job? = null
++
++    private fun releaseHighSpeed() {
++        val session = highSpeedSession ?: return
++        closingHighSpeed = session.camera.cameraInfo.cameraState
++        highSpeedSession = null
++        viewModel.highSpeed.compareAndSet(session, null)
++        session.close()
++    }
+ 
+     // Views
+     private val aspectRatioButton by lazy { findViewById<Button>(R.id.aspectRatioButton) }
+@@ -203,12 +237,100 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     private val qrBottomSheetDialog by lazy { QrBottomSheetDialog(this) }
+     private val isGoogleLensAvailable by lazy { GoogleLensUtils.isGoogleLensAvailable(this) }
+ 
+-    private var viewFinderTouchEvent: MotionEvent? = null
++    private var focusJob: Job? = null
++
++    private var focusTap: MotionEvent? = null
++
++    private fun clearFocusTap() {
++        focusTap?.recycle()
++        focusTap = null
++    }
++
++    private fun cancelPendingFocus() {
++        clearFocusTap()
++        focusJob?.cancel()
++        focusJob = null
++    }
++
++    private fun currentPhotoPreview(config: CameraConfiguration.Photo): Boolean {
++        val info = viewModel.cameraController.cameraInfo ?: return false
++        return viewModel.isCurrentPhoto(config) &&
++            viewModel.cameraConfiguration.replayCache.lastOrNull() === config &&
++            viewModel.cameraMode.value == CameraMode.PHOTO &&
++            viewModel.cameraState.value == CameraState.IDLE &&
++            viewFinder.controller === viewModel.cameraController &&
++            viewFinder.previewStreamState.value == PreviewView.StreamState.STREAMING &&
++            info.cameraState.value?.type == CameraXCameraState.Type.OPEN &&
++            Camera2CameraInfo.from(info).cameraId == config.camera.cameraId &&
++            !previewBlurView.isVisible && cameraOptionsJob?.isActive != true &&
++            !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
++    }
++
++    private fun canFocus(config: CameraConfiguration.Photo): Boolean =
++        hasWindowFocus() && viewModel.cameraController.isTapToFocusEnabled &&
++            currentPhotoPreview(config)
++
++    // On both rear Pong cameras CameraX can send START on the previous continuous
++    // request. Switching to AUTO one frame later drops the lock immediately.
++    // Wait for the applied request, then let PreviewView meter the original tap.
++    private fun focusOnTap(event: MotionEvent): Boolean {
++        if (!Build.DEVICE.equals("Pong", ignoreCase = true) ||
++            event.actionMasked != MotionEvent.ACTION_UP || event.pointerCount != 1 ||
++            event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
++        ) return false
++        val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
++            ?: return false
++        if ((config.camera.cameraId != "0" && config.camera.cameraId != "2") ||
++            config.extensionMode != ExtensionMode.NONE ||
++            !canFocus(config)
++        ) return false
++        val control = viewModel.cameraController.camera2CameraControl ?: return false
++        // A second tap can arrive while the first request is in flight.
++        // Reuse the same confirmation, replacing only the metering point.
++        if (focusJob?.isActive == true) {
++            clearFocusTap()
++            focusTap = MotionEvent.obtain(event)
++            return true
++        }
++        val saved = control.getCaptureRequestOptions()
++        if (saved.getCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE) != null) return false
++        val width = viewFinder.width
++        val height = viewFinder.height
++        val rotation = viewModel.screenRotation.value
++        val zoom = viewModel.zoomState.value?.zoomRatio
++        val auto = CaptureRequestOptions.Builder()
++            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
++            .build()
++        focusTap = MotionEvent.obtain(event)
++        focusJob = lifecycleScope.launch {
++            try {
++                try {
++                    withTimeoutOrNull(1100L) { control.addCaptureRequestOptions(auto).await() }
++                } catch (e: CancellationException) {
++                    throw e
++                } catch (e: Exception) {
++                    Log.w(LOG_TAG, "AF mode unavailable, using normal tap", e)
++                }
++                // A timeout also falls back to one ordinary tap. Never replay a
++                // stale gesture on another lens, view geometry or zoom level.
++                if (isActive && canFocus(config) && viewModel.cameraController.camera2CameraControl === control &&
++                    width == viewFinder.width && height == viewFinder.height &&
++                    rotation == viewModel.screenRotation.value && zoom == viewModel.zoomState.value?.zoomRatio
++                ) {
++                    focusTap?.let { viewFinder.onTouchEvent(it) }
++                }
++            } finally {
++                clearFocusTap()
++                control.setCaptureRequestOptions(saved)
++            }
++        }
++        return true
++    }
++
+     private val gestureDetector by lazy {
+         GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+             override fun onSingleTapUp(e: MotionEvent): Boolean {
+-                viewFinderTouchEvent = e
+-                return false
++                return focusOnTap(e)
+             }
+ 
+             override fun onFling(
+@@ -229,17 +351,30 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     true
+                 } ?: false
+             }
+-        })
++        }).apply {
++            // The default no-op double-tap listener skips onSingleTapUp on
++            // the second tap. Each focus point must go through the same gate.
++            if (Build.DEVICE.equals("Pong", ignoreCase = true)) setOnDoubleTapListener(null)
++        }
+     }
+     private val zoomGestureDetector by lazy {
+         ZoomGestureDetector(this) {
+             when (it) {
+                 is ZoomGestureDetector.ZoomEvent.Begin -> {
++                    viewModel.cancelZoom()
+                     zoomGestureDetectorIsInProgress = true
+                 }
+ 
+                 is ZoomGestureDetector.ZoomEvent.Move -> {
+-                    viewModel.cameraController.onPinchToZoom(it.incrementalScaleFactor)
++                    val camera = highSpeedSession?.camera
++                    if (camera == null) {
++                        viewModel.cameraController.onPinchToZoom(it.incrementalScaleFactor)
++                    } else {
++                        camera.cameraInfo.zoomState.value?.let { zoom ->
++                            val ratio = zoom.zoomRatio * it.incrementalScaleFactor
++                            camera.cameraControl.setZoomRatio(ratio.coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio))
++                        }
++                    }
+                     handler.removeMessages(MSG_ON_PINCH_TO_ZOOM)
+                     handler.sendMessageDelayed(handler.obtainMessage(MSG_ON_PINCH_TO_ZOOM), 500)
+                 }
+@@ -357,6 +492,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             viewModel.initialCameraMode = CameraMode.QR
+         },
+     )
++    private val pendingPhotoKeys = mutableMapOf<Int, Long>()
++    private var assistantCapturePending = false
++    private var assistantTimerSeconds: Int? = null
+     private val assistantIntent
+         get() = AssistantIntent.fromIntent(intent)
+     private val launchedViaVoiceIntent
+@@ -401,7 +539,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             intentActions[it]?.invoke()
+         }
+ 
+-        // Handle assistant intent
++        // The launch request is one-shot. Rebinding the preview is not a new request.
++        val openOnly = assistantIntent?.cameraOpenOnly
++        assistantCapturePending = savedInstanceState == null &&
++            (openOnly == false || (openOnly == null && launchedViaVoiceIntent))
+         assistantIntent?.useFrontCamera?.let {
+             viewModel.initialCameraFacing = if (it) {
+                 CameraFacing.FRONT
+@@ -454,6 +595,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+         // Observe manual focus
+         viewFinder.setOnTouchListener { _, event ->
++            when (event.actionMasked) {
++                MotionEvent.ACTION_DOWN -> clearFocusTap()
++                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelPendingFocus()
++            }
+             if (zoomGestureDetector.onTouchEvent(event) && zoomGestureDetectorIsInProgress) {
+                 return@setOnTouchListener true
+             }
+@@ -481,11 +626,16 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     // Hide preview blur
+                     previewBlurView.isVisible = false
+ 
+-                    // Issue capture if requested via assistant
+-                    if ((launchedViaVoiceIntent || assistantIntent?.cameraOpenOnly != null)
+-                        && assistantIntent?.cameraOpenOnly != true
+-                    ) {
+-                        shutterButton.performClick()
++                    if (assistantCapturePending) {
++                        assistantCapturePending = false
++                        if (viewModel.cameraState.value == CameraState.IDLE) {
++                            assistantTimerSeconds = assistantIntent?.timerDurationSeconds
++                            try {
++                                shutterButton.performClick()
++                            } finally {
++                                assistantTimerSeconds = null
++                            }
++                        }
+                     }
+                 }
+ 
+@@ -494,7 +644,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         }
+ 
+         zoomLevel.onProgressChangedByUser = {
+-            viewModel.cameraController.setLinearZoom(it)
++            viewModel.cancelZoom()
++            val control = highSpeedSession?.camera?.cameraControl
++            if (control == null) viewModel.cameraController.setLinearZoom(it)
++            else control.setLinearZoom(it)
+         }
+         zoomLevel.textFormatter = {
+             "%.1fx".format(viewModel.zoomState.value?.zoomRatio)
+@@ -515,7 +668,20 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             viewModel.onVideoRecordingStateButtonPress()
+         }
+ 
++        if (Build.VERSION.SDK_INT >= 31 && Build.DEVICE.equals("Pong", ignoreCase = true) &&
++            javaClass == CameraActivity::class.java && !viewModel.inSingleCaptureMode.value
++        ) {
++            shutterButton.setOnLongClickListener {
++                if (viewModel.cameraMode.value != CameraMode.PHOTO) return@setOnLongClickListener false
++                // Returning false here also fires the ordinary shutter on release.
++                if (!offerMaximumJpeg() && hasWindowFocus() && maximumDialog == null) {
++                    Toast.makeText(this, R.string.pong_maximum_unavailable, Toast.LENGTH_SHORT).show()
++                }
++                true
++            }
++        }
+         shutterButton.setOnClickListener {
++            cancelPendingFocus()
+             // Shutter animation
+             when (viewModel.cameraMode.value) {
+                 CameraMode.PHOTO -> startShutterAnimation(ShutterAnimation.PhotoCapture)
+@@ -525,7 +691,17 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                         startShutterAnimation(ShutterAnimation.VideoEnd)
+                         return@setOnClickListener
+                     }
++                    if (viewModel.cameraState.value == CameraState.PRE_RECORDING_VIDEO) {
++                        interruptVideo()
++                        return@setOnClickListener
++                    }
+                     if (viewModel.cameraState.value == CameraState.IDLE) {
++                        if (waitingForMicrophone) return@setOnClickListener
++                        if (viewModel.needsMicrophonePermission()) {
++                            waitingForMicrophone = true
++                            requestMicrophone.launch(android.Manifest.permission.RECORD_AUDIO)
++                            return@setOnClickListener
++                        }
+                         startShutterAnimation(ShutterAnimation.VideoStart)
+                     }
+                 }
+@@ -632,7 +808,155 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         }
+     }
+ 
++    // Never start a recording as a side effect of returning from a permission dialog.
++    private var waitingForMicrophone = false
++    private val requestMicrophone = registerForActivityResult(
++        ActivityResultContracts.RequestPermission()
++    ) { granted ->
++        waitingForMicrophone = false
++        if (!granted) {
++            Toast.makeText(this, R.string.app_permissions_toast, Toast.LENGTH_LONG).show()
++        }
++    }
++
++    private var maximumJob: Job? = null
++    private var maximumDialog: android.app.Dialog? = null
++
++    private fun dismissMaximumDialog() {
++        val old = maximumDialog
++        maximumDialog = null
++        old?.dismiss()
++    }
++
++    private fun maximumPhoto(): CameraConfiguration.Photo? {
++        // Only a deliberate action in the regular, unlocked camera. Never redirect a URI intent.
++        if (Build.VERSION.SDK_INT < 31 || !Build.DEVICE.equals("Pong", ignoreCase = true) ||
++            javaClass != CameraActivity::class.java || keyguardManager.isKeyguardLocked ||
++            viewModel.inSingleCaptureMode.value || maximumJob?.isActive == true ||
++            viewModel.zoomState.value?.zoomRatio != 1f ||
++            checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
++        ) return null
++        val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
++            ?: return null
++        // Auto is a preview preference. The rear JPEG session explicitly meters
++        // without flash, as confirmed in the dialog. Never override forced flash.
++        when (viewModel.flashMode.value) {
++            FlashMode.OFF -> Unit
++            FlashMode.AUTO -> if (config.camera.cameraId == "1") return null
++            else -> return null
++        }
++        return config.takeIf {
++            currentPhotoPreview(it) && it.enableHighResolution && it.photoAspectRatio == AspectRatio.RATIO_4_3 &&
++                it.photoOutputFormat == PhotoOutputFormat.JPEG && it.extensionMode == ExtensionMode.NONE &&
++                it.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
++        }
++    }
++
++    private fun offerMaximumJpeg(): Boolean {
++        if (!hasWindowFocus() || maximumDialog != null) return false
++        val config = maximumPhoto() ?: return false
++        val id = config.camera.cameraId
++        val manager = getSystemService(CameraManager::class.java)
++        val size = try {
++            PongJpegSession.supported(id, manager.getCameraCharacteristics(id))
++        } catch (e: CameraAccessException) {
++            null
++        } catch (e: SecurityException) {
++            null
++        } catch (e: IllegalArgumentException) {
++            // The selected camera can disappear before the characteristics lookup.
++            null
++        } ?: return false
++        cancelPendingFocus()
++        val dialog = MaterialAlertDialogBuilder(this)
++            .setTitle(getString(R.string.pong_maximum_title, size.width, size.height))
++            .setMessage(R.string.pong_maximum_summary)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(R.string.pong_maximum_take) { source, _ ->
++                if (source === maximumDialog && maximumPhoto() === config) {
++                    captureMaximumJpeg(manager, config)
++                }
++            }
++            .create()
++        dialog.setOnDismissListener { if (maximumDialog === it) maximumDialog = null }
++        maximumDialog = dialog
++        dialog.show()
++        return true
++    }
++
++    private fun captureMaximumJpeg(manager: CameraManager, config: CameraConfiguration.Photo) {
++        cancelPendingFocus()
++        if (!viewModel.rebindMutex.tryLock()) return
++        val id = config.camera.cameraId
++        val rotation = viewModel.screenRotation.value.offset
++        viewModel.cameraState.value = CameraState.TAKING_PHOTO
++        maximumJob = lifecycleScope.launch {
++            try {
++                previewBlurView.freeze()
++                previewBlurView.isVisible = true
++                viewModel.cameraController.unbind()
++                val closed = withTimeoutOrNull(4000) {
++                    config.camera.cameraXCameraState.first { it.type == CameraXCameraState.Type.CLOSED }
++                }
++                check(closed != null && !keyguardManager.isKeyguardLocked)
++                val result = runInterruptible(Dispatchers.IO) {
++                    PongJpegSession.capture(manager, id, rotation) {
++                        if (isActive) {
++                            viewModel.cameraSoundsUtils.playShutterClick()
++                            startShutterAnimation(ShutterAnimation.PhotoCapture)
++                        }
++                    }
++                }
++                check(!keyguardManager.isKeyguardLocked)
++                val uri = viewModel.saveMaximumJpeg(result.jpeg, id)
++                onCapturedMedia(uri)
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                Log.e(LOG_TAG, "Maximum JPEG failed", e)
++                Toast.makeText(this@CameraActivity, R.string.pong_maximum_error, Toast.LENGTH_LONG).show()
++            } finally {
++                viewModel.cameraState.value = CameraState.IDLE
++                viewModel.rebindMutex.unlock()
++                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isFinishing &&
++                    viewModel.cameraConfiguration.replayCache.lastOrNull() === config
++                ) {
++                    bindCameraUseCases(config)
++                }
++            }
++        }
++    }
++
++    override fun onPause() {
++        dismissMaximumDialog()
++        cancelPendingFocus()
++        pendingPhotoKeys.clear()
++        assistantCapturePending = false
++        // The countdown uses a Handler and can otherwise fire after we leave the camera.
++        if (countDownView.cancelCountDown() &&
++            viewModel.cameraState.compareAndSet(CameraState.COUNTDOWN, CameraState.IDLE) &&
++            viewModel.cameraMode.value == CameraMode.VIDEO
++        ) {
++            startShutterAnimation(ShutterAnimation.VideoEnd)
++        }
++        maximumJob?.cancel()
++        viewModel.cancelZoom()
++        interruptVideo()
++        super.onPause()
++    }
++
++    private fun interruptVideo() {
++        val starting = viewModel.cameraState.value == CameraState.PRE_RECORDING_VIDEO
++        viewModel.interruptVideo()
++        // A cancelled shutter delay has no Recording and will never receive Finalize.
++        if (starting && viewModel.cameraState.value == CameraState.IDLE) {
++            startShutterAnimation(ShutterAnimation.VideoEnd)
++        }
++    }
++
+     override fun onDestroy() {
++        cameraOptionsJob?.cancel()
++        releaseHighSpeed()
+         // Detach CameraController from ScreenFlashView
+         screenFlashView.setController(null)
+ 
+@@ -664,6 +988,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 when (event) {
+                     is Event.NoCamera -> noCamera()
+ 
++                    is Event.VideoStartFailed -> {
++                        startShutterAnimation(ShutterAnimation.VideoEnd)
++                        Toast.makeText(this@CameraActivity, R.string.error_stream_config, Toast.LENGTH_SHORT).show()
++                    }
++
+                     is Event.ShowForceTorchHelp -> if (!forceTorchSnackbar.isShownOrQueued) {
+                         forceTorchSnackbar.show()
+                     }
+@@ -708,6 +1037,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+         launch {
+             viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
++                // A short trip to the background may precede Recorder.Finalize.
++                viewModel.cameraState.first { it == CameraState.IDLE }
+                 bindCameraUseCases(cameraConfiguration)
+             }
+         }
+@@ -1329,9 +1660,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         }
+ 
+         launch {
+-            viewModel.videoRecordingDuration.collectLatest { videoRecordingDuration ->
+-                cameraModeSelectorLayout.setVideoRecordingDuration(videoRecordingDuration)
+-            }
++            // The label shows whole seconds. Keep the full-resolution recording
++            // clock in the model without formatting every encoder status event.
++            viewModel.videoRecordingDuration
++                .distinctUntilChangedBy { it / 1_000_000_000L }
++                .collect { cameraModeSelectorLayout.setVideoRecordingDuration(it) }
+         }
+ 
+         launch {
+@@ -1363,14 +1696,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                         runOnUiThread {
+                             startShutterAnimation(ShutterAnimation.VideoEnd)
+                         }
+-                        if (videoRecordEvent.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
++                        StorageUtils.videoResultUri(videoRecordEvent)?.let { uri ->
+                             if (!viewModel.inSingleCaptureMode.value) {
+-                                onCapturedMedia(videoRecordEvent.outputResults.outputUri)
++                                onCapturedMedia(uri)
+                             } else {
+-                                openCapturePreview(
+-                                    videoRecordEvent.outputResults.outputUri,
+-                                    MediaType.VIDEO,
+-                                )
++                                openCapturePreview(uri, MediaType.VIDEO)
+                             }
+                         }
+                     }
+@@ -1471,7 +1801,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     /**
+      * Rebind cameraProvider use cases
+      */
+-    private fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
++    private suspend fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
++        dismissMaximumDialog()
++        cancelPendingFocus()
+         require(viewModel.cameraState.value == CameraState.IDLE) {
+             "Trying to rebind camera while camera is not in IDLE state"
+         }
+@@ -1480,7 +1812,35 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         previewBlurView.freeze()
+         previewBlurView.isVisible = true
+ 
+-        // Unbind previous use cases
++        viewModel.cancelZoom()
++        cameraOptionsJob?.cancel()
++        // Interop options belong to CameraControl and survive unbinding. In particular
++        // a regular [60,60] overrides both the high-speed preview and recording ranges.
++        val uhd120 = cameraConfiguration is CameraConfiguration.Video && PongHighSpeed.requested(
++            cameraConfiguration.camera.cameraId,
++            cameraConfiguration.videoQuality,
++            cameraConfiguration.videoFrameRate?.value ?: 0,
++        )
++        if (uhd120) viewModel.cameraController.camera2CameraControl?.clearCaptureRequestOptions()
++        releaseHighSpeed()
++        // Do not hand the PreviewView back to CameraController while the constrained
++        // session is still flushing. A cancelled collectLatest leaves the barrier
++        // in place for the next configuration. Never block the main thread.
++        closingHighSpeed?.let { state ->
++            val closed = withTimeoutOrNull(4000) {
++                state.asFlow().first { it.type == CameraXCameraState.Type.CLOSED }
++            }
++            if (closed == null) {
++                Log.e(LOG_TAG, "UHD120 camera did not close")
++                Toast.makeText(this, R.string.error_stream_config, Toast.LENGTH_SHORT).show()
++                finish()
++                return
++            }
++            closingHighSpeed = null
++            if (isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
++                viewModel.cameraConfiguration.replayCache.lastOrNull() !== cameraConfiguration
++            ) return
++        }
+         viewModel.cameraController.unbind()
+ 
+         // Hide grid until preview is ready
+@@ -1504,6 +1864,35 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             }) not supported by camera ${cameraConfiguration.camera.cameraId}"
+         }
+ 
++        if (cameraConfiguration is CameraConfiguration.Video && uhd120) {
++            viewFinder.controller = null
++            try {
++                require(cameraConfiguration.videoDynamicRange == VideoDynamicRange.SDR)
++                val provider = ProcessCameraProvider.getInstance(this)
++                // CameraRepository already enumerated this provider before this point.
++                check(provider.isDone)
++                val mirror = if (cameraConfiguration.videoMirrorMode == VideoMirrorMode.ON) {
++                    MirrorMode.MIRROR_MODE_ON
++                } else {
++                    MirrorMode.MIRROR_MODE_OFF
++                }
++                val session = PongHighSpeed(provider.get(), this, viewFinder, mirror)
++                highSpeedSession = session
++                viewModel.highSpeed.value = session
++                viewModel.setExposureCompensationLevel(0.5f)
++            } catch (e: Exception) {
++                if (e !is IllegalArgumentException && e !is IllegalStateException &&
++                    e !is java.util.concurrent.ExecutionException && e !is UnsupportedOperationException
++                ) throw e
++                Log.w(LOG_TAG, "UHD120 unavailable, restoring regular video", e)
++                releaseHighSpeed()
++                viewModel.useRegularVideo(cameraConfiguration)
++                Toast.makeText(this, R.string.error_other_recoverable_error, Toast.LENGTH_SHORT).show()
++            }
++            return
++        }
++        if (viewFinder.controller == null) viewFinder.controller = viewModel.cameraController
++
+         // Initialize the use case we want and set its properties
+         val cameraUseCases = when (cameraConfiguration) {
+             is CameraConfiguration.Photo -> {
+@@ -1550,6 +1939,18 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                                 ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                             }
+                         )
++                        .apply {
++                            if (cameraConfiguration.enableHighResolution &&
++                                cameraConfiguration.photoAspectRatio == AspectRatio.RATIO_4_3 &&
++                                cameraConfiguration.photoOutputFormat == PhotoOutputFormat.JPEG &&
++                                cameraConfiguration.extensionMode == ExtensionMode.NONE &&
++                                cameraConfiguration.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
++                            ) {
++                                cameraConfiguration.camera.activeArraySize?.let {
++                                    setResolutionFilter(NativeJpegFilter(it))
++                                }
++                            }
++                        }
+                         .build()
+ 
+                 CameraController.IMAGE_CAPTURE
+@@ -1561,13 +1962,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     cameraConfiguration.videoQuality
+                 ] ?: error("Video quality not supported by the camera")
+ 
+-                require(
+-                    videoQualityInfo.supportedFrameRates.contains(
+-                        cameraConfiguration.videoFrameRate
+-                    )
+-                ) {
+-                    "Video frame rate not supported with the requested video quality"
+-                }
++                val recorderTarget = FrameRate.recorderTarget(
++                    cameraConfiguration.videoFrameRate, videoQualityInfo.supportedFrameRates
++                ).toRange()
+ 
+                 require(
+                     videoQualityInfo.supportedDynamicRanges.contains(
+@@ -1585,6 +1982,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 viewModel.cameraController.videoCaptureDynamicRange =
+                     cameraConfiguration.videoDynamicRange.dynamicRange
+ 
++                // The AE override below runs after binding, too late for recorder negotiation.
++                if (viewModel.cameraController.videoCaptureTargetFrameRate != recorderTarget) {
++                    viewModel.cameraController.videoCaptureTargetFrameRate = recorderTarget
++                }
++
+                 // Set video mirror mode
+                 viewModel.cameraController.videoCaptureMirrorMode =
+                     when (cameraConfiguration.videoMirrorMode) {
+@@ -1631,7 +2033,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+         viewModel.cameraController.bindToLifecycle(this)
+ 
+         // Wait for camera to be ready
+-        lifecycleScope.launch {
++        cameraOptionsJob = lifecycleScope.launch {
+             viewModel.cameraController.initializationFuture.await()
+ 
+             val camera2CameraControl = viewModel.cameraController.camera2CameraControl ?: run {
+@@ -1819,8 +2221,8 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+     private fun openCapturePreview(photoInputStream: InputStream) {
+         runOnUiThread {
+-            capturePreviewLayout.updateSource(photoInputStream)
+             capturePreviewLayout.isVisible = true
++            capturePreviewLayout.updateSource(photoInputStream)
+         }
+     }
+ 
+@@ -1840,25 +2242,27 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+             }
+         }
+ 
+-        outputUri?.let {
++        outputUri?.let { target ->
+             try {
+-                contentResolver.openOutputStream(it, "wt").use { outputStream ->
+-                    when (input) {
+-                        is InputStream -> input.use {
+-                            input.copyTo(outputStream!!)
+-                        }
+-
+-                        is Uri -> contentResolver.openInputStream(input).use { inputStream ->
+-                            inputStream!!.copyTo(outputStream!!)
+-                        }
+-
+-                        else -> throw IllegalStateException("Input is not Uri or InputStream")
+-                    }
++                // A provider can disappear, reject the URI, or fail while writing.
++                // Return success only after all streams have closed successfully.
++                val source = when (input) {
++                    is InputStream -> input
++                    is Uri -> contentResolver.openInputStream(input)
++                    else -> throw IllegalStateException("Input is not Uri or InputStream")
++                } ?: throw IOException("Source unavailable")
++                source.use { from ->
++                    val output = contentResolver.openOutputStream(target, "wt")
++                        ?: throw IOException("Destination unavailable")
++                    val count = output.use { to -> from.copyTo(to) }
++                    if (count == 0L) throw IOException("Empty capture")
+                 }
+-
+                 setResult(RESULT_OK)
+-            } catch (exc: FileNotFoundException) {
+-                Log.e(LOG_TAG, "Failed to open URI")
++            } catch (exc: IOException) {
++                Log.e(LOG_TAG, "Failed to write capture result")
++                setResult(RESULT_CANCELED)
++            } catch (exc: SecurityException) {
++                Log.e(LOG_TAG, "Capture URI permission denied")
+                 setResult(RESULT_CANCELED)
+             }
+         } ?: setResult(RESULT_OK, Intent().apply {
+@@ -1867,7 +2271,17 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     // No output URI provided, so return the photo inline as a downscaled Bitmap.
+                     action = "inline-data"
+                     val transform = ExifUtils.getTransform(input)
+-                    val bitmap = input.use { BitmapFactory.decodeStream(input) }
++                    val bitmap = input.use {
++                        ExifUtils.decodeSampled(
++                            it,
++                            SINGLE_CAPTURE_INLINE_MAX_SIDE_LEN_PIXELS,
++                            fitShortEdge = false,
++                        )
++                    } ?: run {
++                        setResult(RESULT_CANCELED)
++                        finish()
++                        return
++                    }
+                     val scaledAndRotatedBitmap = bitmap.scale(
+                         SINGLE_CAPTURE_INLINE_MAX_SIDE_LEN_PIXELS
+                     ).transform(transform)
+@@ -1896,7 +2310,7 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     private fun startTimerAndRun(runnable: () -> Unit) {
+         // Allow forcing timer if requested by the assistant
+         val timerModeSeconds =
+-            assistantIntent?.timerDurationSeconds ?: viewModel.timerMode.value.seconds
++            assistantTimerSeconds ?: viewModel.timerMode.value.seconds
+ 
+         if (timerModeSeconds <= 0 || !viewModel.canRestartCamera()) {
+             runnable()
+@@ -1975,18 +2389,24 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+         when (gestureAction) {
+             GestureAction.SHUTTER -> {
+-                if (viewModel.cameraMode.value == CameraMode.VIDEO
+-                    && viewModel.isShutterButtonEnabled.value
+-                    && event?.repeatCount == 0
+-                ) {
+-                    shutterButton.performClick()
++                // One edge per press. Releasing a video key must not cancel the
++                // shutter delay, end the new clip or restart after Finalize.
++                if (event != null && event.repeatCount == 0) {
++                    pendingPhotoKeys.remove(keyCode)
++                    if (viewModel.isShutterButtonEnabled.value && !event.isCanceled) {
++                        when (viewModel.cameraMode.value) {
++                            CameraMode.VIDEO -> shutterButton.performClick()
++                            CameraMode.PHOTO -> pendingPhotoKeys[keyCode] = event.downTime
++                            CameraMode.QR -> Unit
++                        }
++                    }
+                 }
+                 true
+             }
+ 
+             GestureAction.FOCUS -> {
+                 if (event?.repeatCount == 0) {
+-                    viewFinderTouchEvent = null
++                    cancelPendingFocus()
+                     viewFinder.performClick()
+                 }
+                 true
+@@ -2043,8 +2463,10 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+ 
+         when (gestureAction) {
+             GestureAction.SHUTTER -> {
+-                if (viewModel.cameraMode.value != CameraMode.QR
+-                    && viewModel.isShutterButtonEnabled.value
++                val pressed = pendingPhotoKeys.remove(keyCode)
++                if (event != null && !event.isCanceled && pressed == event.downTime &&
++                    viewModel.cameraMode.value == CameraMode.PHOTO &&
++                    viewModel.isShutterButtonEnabled.value
+                 ) {
+                     shutterButton.performClick()
+                 }
+diff --git a/app/src/main/java/org/lineageos/aperture/models/Camera.kt b/app/src/main/java/org/lineageos/aperture/models/Camera.kt
+index 0847e6fd0c324d502037861064150c946fb6f8f2..aca4e19bfc02bc03a04298403bf120baccce2401 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/Camera.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/Camera.kt
+@@ -8,6 +8,7 @@ package org.lineageos.aperture.models
+ import android.hardware.camera2.CameraCharacteristics
+ import android.hardware.camera2.CameraMetadata
+ import android.os.Build
++import android.util.Size
+ import androidx.annotation.OptIn
+ import androidx.camera.camera2.interop.Camera2CameraInfo
+ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+@@ -56,6 +57,11 @@ class Camera private constructor(
+      */
+     val cameraId: String = camera2CameraInfo.cameraId
+ 
++    // Normal pixel mode only. Maximum-resolution streams require a different session.
++    val activeArraySize = camera2CameraInfo.getCameraCharacteristic(
++        CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE
++    )?.let { Size(it.width(), it.height()) }
++
+     /**
+      * The [CameraFacing] of this camera.
+      */
+@@ -304,4 +310,4 @@ class Camera private constructor(
+             )
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/models/Event.kt b/app/src/main/java/org/lineageos/aperture/models/Event.kt
+index 1cf881f30f7ac8ee1dc063eeb746725bb6283ea5..780548f5361cff964d7ad83069948f55a00e42bb 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/Event.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/Event.kt
+@@ -19,6 +19,9 @@ sealed interface Event {
+      */
+     data object NoCamera : Event
+ 
++    /** The recorder rejected start before producing a Finalize event. */
++    data object VideoStartFailed : Event
++
+     /**
+      * Show the force torch introduction.
+      */
+diff --git a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+index 898aa9a425f5782d4346f10ac6ddd89ed9a3c505..bf40c42ae6aaa88b663992c57762efa14b269ba4 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+@@ -14,6 +14,19 @@ enum class FrameRate(val value: Int) {
+     val range = value..value
+ 
+     companion object {
++        /** Target for the regular CameraX recorder. 0..0 clears a previous target. */
++        fun recorderTarget(selected: FrameRate?, supported: Set<FrameRate>): IntRange {
++            require(selected == null || selected in supported) {
++                "Video frame rate not supported with the requested video quality"
++            }
++
++            return when (selected) {
++                FPS_24, FPS_30, FPS_60 -> selected.range
++                // High-speed capture needs a separate session. Keep the existing AE override.
++                FPS_120, null -> 0..0
++            }
++        }
++
+         fun fromValue(value: Int) = entries.firstOrNull { it.value == value }
+         fun fromRange(range: ClosedRange<Int>) = if (range.start == range.endInclusive) {
+             fromValue(range.endInclusive)
+diff --git a/app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt b/app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt
+index 344ba35a13cf5db7ee6f254df7e8053daab98e05..20fda42ad5a03bcc38f7b035b65d4235c38f20e6 100644
+--- a/app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt
++++ b/app/src/main/java/org/lineageos/aperture/ui/views/CapturePreviewLayout.kt
+@@ -6,7 +6,6 @@
+ package org.lineageos.aperture.ui.views
+ 
+ import android.content.Context
+-import android.graphics.BitmapFactory
+ import android.net.Uri
+ import android.util.AttributeSet
+ import android.util.Log
+@@ -61,8 +60,9 @@ class CapturePreviewLayout(context: Context, attrs: AttributeSet?) : ConstraintL
+             onChoiceCallback(null)
+         }
+         confirmButton.setOnClickListener {
++            val result = uri ?: photoInputStream ?: return@setOnClickListener
+             stopPreview()
+-            onChoiceCallback(uri ?: photoInputStream)
++            onChoiceCallback(result)
+         }
+     }
+ 
+@@ -110,9 +110,17 @@ class CapturePreviewLayout(context: Context, attrs: AttributeSet?) : ConstraintL
+                 } else {
+                     val inputStream = photoInputStream!!
+                     val transform = ExifUtils.getTransform(inputStream)
+-                    inputStream.mark(Int.MAX_VALUE)
+-                    val bitmap = BitmapFactory.decodeStream(inputStream)
+-                    inputStream.reset()
++                    val screen = resources.displayMetrics
++                    val bitmap = ExifUtils.decodeSampled(
++                        inputStream,
++                        minOf(screen.widthPixels, screen.heightPixels).coerceAtLeast(1),
++                        fitShortEdge = true,
++                    )
++                    if (bitmap == null) {
++                        stopPreview()
++                        onChoiceCallback(null)
++                        return
++                    }
+                     Log.d(LOG_TAG, "Preview transform=$transform screenRotation=$screenRotation")
+                     imageView.rotation =
+                         transform.rotation.offset.toFloat() - screenRotation.offset
+@@ -142,12 +150,15 @@ class CapturePreviewLayout(context: Context, attrs: AttributeSet?) : ConstraintL
+     }
+ 
+     private fun stopPreview() {
+-        when (mediaType) {
+-            MediaType.PHOTO -> {}
+-            MediaType.VIDEO -> {
+-                exoPlayer?.release()
+-                exoPlayer = null
+-            }
++        // The layout is hidden, not destroyed, when the user requests a retake.
++        // Leave the original stream intact for the synchronous confirmation callback.
++        imageView.setImageDrawable(null)
++        photoInputStream = null
++        uri = null
++        if (exoPlayer != null) {
++            videoView.player = null
++            exoPlayer?.release()
++            exoPlayer = null
+         }
+     }
+ 
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt
+index 2b938bf11ef8b62195d54aaafff8a06cf2c9f834..5df1b65789e440b159b916cf9b99e7fbfcd86a1d 100644
+--- a/app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/ExifUtils.kt
+@@ -5,6 +5,8 @@
+ 
+ package org.lineageos.aperture.utils
+ 
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
+ import androidx.exifinterface.media.ExifInterface
+ import org.lineageos.aperture.models.Rotation
+ import org.lineageos.aperture.models.Transform
+@@ -36,6 +38,36 @@ class ExifUtils {
+             return orientationMap.getOrDefault(exifOrientation, Transform.DEFAULT)
+         }
+ 
++        /**
++         * Decode only enough pixels for this view or the inline intent result. The current
++         * source is an in-memory JPEG. Rewind it for a later full-resolution EXTRA_OUTPUT.
++         */
++        internal fun decodeSampled(
++            source: InputStream,
++            targetPixels: Int,
++            fitShortEdge: Boolean,
++        ): Bitmap? {
++            require(source.markSupported() && targetPixels > 0)
++            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++            source.mark(Int.MAX_VALUE)
++            return try {
++                BitmapFactory.decodeStream(source, null, bounds)
++                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
++                val edge = if (fitShortEdge) {
++                    minOf(bounds.outWidth, bounds.outHeight)
++                } else {
++                    maxOf(bounds.outWidth, bounds.outHeight)
++                }
++                val options = BitmapFactory.Options().apply {
++                    inSampleSize = Integer.highestOneBit((edge / targetPixels).coerceAtLeast(1))
++                }
++                source.reset()
++                BitmapFactory.decodeStream(source, null, options)
++            } finally {
++                source.reset()
++            }
++        }
++
+         fun getTransform(inputStream: InputStream): Transform {
+             return orientationToTransform(getOrientation(inputStream))
+         }
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt b/app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt
+index bc474793bba74c0e9bd94b9f8c2719213537ecdd..df626475450b194033423943d09e6348ba8f74af 100644
+--- a/app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/PermissionsManager.kt
+@@ -73,7 +73,6 @@ class PermissionsManager(
+          */
+         private val cameraPermissions = mutableListOf(
+             Manifest.permission.CAMERA,
+-            Manifest.permission.RECORD_AUDIO,
+         ).apply {
+             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+index 0fa1a39037ca3579babb4a3c4650e9152f8fb6e8..c472e4585e1ae72cda15e99b0f51d722da795af9 100644
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -8,12 +8,22 @@ package org.lineageos.aperture.utils
+ import android.content.ContentResolver
+ import android.content.ContentValues
+ import android.location.Location
++import android.net.Uri
+ import android.os.Build
+ import android.os.Environment
+ import android.provider.MediaStore
++import android.system.Os
++import android.system.OsConstants
+ import androidx.camera.core.ImageCapture
+ import androidx.camera.video.MediaStoreOutputOptions
++import androidx.camera.video.VideoRecordEvent
++import androidx.exifinterface.media.ExifInterface
++import java.io.ByteArrayInputStream
++import java.io.DataInputStream
++import java.io.FileDescriptor
++import java.io.InputStream
+ import java.io.OutputStream
++import java.nio.ByteBuffer
+ import java.text.SimpleDateFormat
+ import java.util.Locale
+ 
+@@ -74,6 +84,177 @@ object StorageUtils {
+             .build()
+     }
+ 
++    /**
++     * Only advertise a new MediaStore video when CameraX returned a row and data.
++     * A recording stopped by a limit, full storage or source loss can still be usable.
++     * Never delete the output here, even when the recorder reports a hard failure.
++     */
++    fun videoResultUri(event: VideoRecordEvent.Finalize): Uri? {
++        when (event.error) {
++            VideoRecordEvent.Finalize.ERROR_NONE,
++            VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
++            VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
++            VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE,
++            VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE -> Unit
++            else -> return null
++        }
++        if (event.recordingStats.numBytesRecorded <= 0L) return null
++
++        return event.outputResults.outputUri.takeIf { uri ->
++            uri.scheme == ContentResolver.SCHEME_CONTENT &&
++                uri.authority == MediaStore.AUTHORITY &&
++                (uri.lastPathSegment?.toLongOrNull() ?: 0L) > 0L
++        }
++    }
++
++    // AndroidX rewrites the descriptor from offset zero. A shorter APP1 can
++    // leave the previous tail in place. Only trim an exact remnant of this
++    // pending capture. The normal scan, EOF and metadata checks still follow.
++    private fun trimRewrittenJpeg(fd: FileDescriptor, original: ByteArray) {
++        val end = Os.lseek(fd, 0L, OsConstants.SEEK_CUR)
++        val size = Os.fstat(fd).st_size
++        if (end == size) return
++        check(end in 4L until size && size == original.size.toLong()) {
++            "Unexpected EXIF output length"
++        }
++        val block = ByteArray(minOf(64 * 1024, original.size))
++        check(Os.pread(fd, block, 0, 2, end - 2) == 2 &&
++            block[0] == 0xff.toByte() && block[1] == 0xd9.toByte()
++        ) { "Missing rewritten JPEG end" }
++        var offset = end.toInt()
++        while (offset < original.size) {
++            val count = minOf(block.size, original.size - offset)
++            val n = Os.pread(fd, block, 0, count, offset.toLong())
++            check(n > 0 && ByteBuffer.wrap(original, offset, n) == ByteBuffer.wrap(block, 0, n)) {
++                "Unexpected data after EXIF rewrite"
++            }
++            offset += n
++        }
++        Os.ftruncate(fd, end)
++    }
++
++    /** Only for a newly captured in-memory JPEG on Android 12 or later. */
++    fun saveMaximumJpeg(
++        resolver: ContentResolver,
++        jpeg: ByteArray,
++        mirror: Boolean,
++        location: Location?,
++    ): Uri {
++        val timestamp = System.currentTimeMillis()
++        val values = ContentValues().apply {
++            put(MediaStore.MediaColumns.DISPLAY_NAME, getTimeString(timestamp) + ".jpg")
++            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
++            put(MediaStore.Images.Media.RELATIVE_PATH, STORAGE_DESTINATION)
++            put(MediaStore.Images.Media.DATE_TAKEN, timestamp)
++            put(MediaStore.MediaColumns.IS_PENDING, 1)
++        }
++        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
++        try {
++            checkNotNull(resolver.openOutputStream(uri, "w")).use { it.write(jpeg) }
++            var orientation = ExifInterface.ORIENTATION_UNDEFINED
++            if (mirror || location != null) {
++                checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { fd ->
++                    val exif = ExifInterface(fd.fileDescriptor)
++                    if (mirror) {
++                        // AndroidX leaves ORIENTATION_UNDEFINED unchanged when flipping.
++                        val tag = ExifInterface.TAG_ORIENTATION
++                        if (exif.getAttributeInt(tag, 0) !in 1..8) {
++                            exif.setAttribute(tag, ExifInterface.ORIENTATION_NORMAL.toString())
++                        }
++                        exif.flipHorizontally()
++                    }
++                    if (location != null) exif.setGpsInfo(location)
++                    orientation = exif.getAttributeInt(
++                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED
++                    )
++                    exif.saveAttributes()
++                    trimRewrittenJpeg(fd.fileDescriptor, jpeg)
++                }
++            }
++            checkNotNull(resolver.openInputStream(uri)).use {
++                verifyMaximumJpeg(jpeg, it, mirror || location != null)
++            }
++            // The scan comparison skips APP1 after editing. Check the requested
++            // metadata on the pending row before publishing it, without logging it.
++            if (mirror || location != null) {
++                val saved = checkNotNull(resolver.openInputStream(uri)).use { ExifInterface(it) }
++                if (mirror || orientation in 1..8) {
++                    check(orientation in 1..8 &&
++                        saved.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) == orientation
++                    ) { "JPEG orientation changed" }
++                }
++                if (location != null) {
++                    val point = checkNotNull(saved.latLong) { "JPEG location missing" }
++                    // Allow rounding when EXIF converts degrees to DMS rationals.
++                    check(kotlin.math.abs(point[0] - location.latitude) <= 0.00001 &&
++                        kotlin.math.abs(point[1] - location.longitude) <= 0.00001
++                    ) { "JPEG location changed" }
++                }
++            }
++            values.clear()
++            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
++            check(resolver.update(uri, values, null, null) == 1)
++            return uri
++        } catch (failure: Throwable) {
++            // A provider can publish the image and lose the reply. Let MediaStore
++            // check the pending flag at deletion time, without a separate query.
++            try {
++                val removed = resolver.delete(
++                    uri, "${MediaStore.MediaColumns.IS_PENDING} = ?", arrayOf("1")
++                )
++                check(removed in 0..1) { "Unexpected JPEG cleanup result" }
++            } catch (cleanup: Exception) {
++                if (cleanup !== failure) failure.addSuppressed(cleanup)
++            }
++            throw failure
++        }
++    }
++
++    // EXIF edits may replace APP1 segments. All other JPEG headers, scan bytes and
++    // the end marker must survive before the pending MediaStore row becomes visible.
++    private fun verifyMaximumJpeg(source: ByteArray, stored: InputStream, edited: Boolean) {
++        val expected = DataInputStream(ByteArrayInputStream(source))
++        val actual = DataInputStream(stored.buffered())
++        val chunk = ByteArray(64 * 1024)
++
++        fun compareBytes(count: Int) {
++            var left = count
++            while (left > 0) {
++                val n = minOf(left, chunk.size)
++                val start = source.size - expected.available()
++                actual.readFully(chunk, 0, n)
++                check(expected.skipBytes(n) == n &&
++                    ByteBuffer.wrap(source, start, n) == ByteBuffer.wrap(chunk, 0, n)) { "JPEG data changed" }
++                left -= n
++            }
++        }
++
++        fun nextMarker(stream: DataInputStream): Int {
++            while (true) {
++                check(stream.readUnsignedByte() == 0xff)
++                var marker = stream.readUnsignedByte()
++                while (marker == 0xff) marker = stream.readUnsignedByte()
++                if (marker != 0xe1) return marker
++                val size = stream.readUnsignedShort() - 2
++                check(size >= 0 && stream.skipBytes(size) == size)
++            }
++        }
++
++        if (edited) {
++            check(expected.readUnsignedShort() == 0xffd8 && actual.readUnsignedShort() == 0xffd8)
++            while (true) {
++                val marker = nextMarker(expected)
++                check(nextMarker(actual) == marker) { "JPEG header changed" }
++                if (marker == 0xda) break
++                val length = expected.readUnsignedShort()
++                check(length >= 2 && length == actual.readUnsignedShort())
++                compareBytes(length - 2)
++            }
++        }
++        compareBytes(expected.available())
++        check(actual.read() == -1) { "Unexpected JPEG trailer" }
++    }
++
+     private fun getTimeString(timestamp: Long): String {
+         return SimpleDateFormat(FILENAME_FORMAT, Locale.US).format(timestamp)
+     }
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+index 2fc11c2d11fde1771722fae5079ba8a42033a19a..2021141386dc66c94a91107b702b236ce24cc0b9 100644
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -30,11 +30,13 @@ import androidx.camera.view.video.AudioConfig
+ import androidx.core.animation.addListener
+ import androidx.core.content.ContextCompat
+ import androidx.core.location.LocationRequestCompat
++import androidx.core.util.Consumer
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.asFlow
+ import androidx.lifecycle.viewModelScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.channels.awaitClose
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableSharedFlow
+@@ -58,6 +60,7 @@ import kotlinx.coroutines.flow.shareIn
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.withContext
+ import org.lineageos.aperture.ext.applicationContext
+ import org.lineageos.aperture.ext.broadcastReceiverFlow
+ import org.lineageos.aperture.ext.flashMode
+@@ -65,6 +68,7 @@ import org.lineageos.aperture.ext.locationFlow
+ import org.lineageos.aperture.ext.mapToRange
+ import org.lineageos.aperture.ext.next
+ import org.lineageos.aperture.ext.nextPowerOfTwo
++import org.lineageos.aperture.ext.permissionGranted
+ import org.lineageos.aperture.ext.previous
+ import org.lineageos.aperture.ext.previousPowerOfTwo
+ import org.lineageos.aperture.ext.thermalStatusFlow
+@@ -78,6 +82,7 @@ import org.lineageos.aperture.models.DistortionCorrectionMode
+ import org.lineageos.aperture.models.EdgeMode
+ import org.lineageos.aperture.models.Event
+ import org.lineageos.aperture.models.FlashMode
++import org.lineageos.aperture.models.FrameRate
+ import org.lineageos.aperture.models.GridMode
+ import org.lineageos.aperture.models.HardwareKey
+ import org.lineageos.aperture.models.HotPixelMode
+@@ -91,6 +96,7 @@ import org.lineageos.aperture.models.TimerMode
+ import org.lineageos.aperture.qr.QrImageAnalyzer
+ import org.lineageos.aperture.repositories.CameraRepository
+ import org.lineageos.aperture.utils.CameraSoundsUtils
++import org.lineageos.aperture.utils.PongHighSpeed
+ import org.lineageos.aperture.utils.StorageUtils
+ import java.io.ByteArrayOutputStream
+ import java.util.concurrent.ExecutorService
+@@ -140,16 +146,52 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      * CameraX's [LifecycleCameraController].
+      */
+     val cameraController = LifecycleCameraController(applicationContext)
++    val highSpeed = MutableStateFlow<PongHighSpeed?>(null)
++    private var pendingVideoStart: Job? = null
++
++    // A failed high-speed bind must not feed [120,120] to a regular UHD request.
++    fun useRegularVideo(config: CameraConfiguration.Video) {
++        val supported = config.camera.supportedVideoQualities[config.videoQuality]?.supportedFrameRates.orEmpty()
++        val rate = listOf(FrameRate.FPS_60, FrameRate.FPS_30, FrameRate.FPS_24).firstOrNull {
++            it in supported
++        }
++        if (_cameraConfiguration.compareAndSet(config, config.copy(videoFrameRate = rate))) {
++            preferencesRepository.videoFrameRate.value = rate
++        }
++    }
++
++    fun interruptVideo() {
++        // This runs on the main thread, like captureVideo and the recorder callbacks.
++        // Cancel only the delay. Once start() has returned, wait for Finalize.
++        if (pendingVideoStart?.isActive == true) {
++            pendingVideoStart?.cancel()
++            pendingVideoStart = null
++            highSpeed.value?.releaseRecordingFps()
++            cameraState.value = CameraState.IDLE
++            return
++        }
++        stopVideo()
++    }
++
++    private fun stopVideo() {
++        // stop() closes the handle immediately. Finalize arrives later on the main
++        // executor. Reject stale controls in between, keeping the camera busy.
++        val recording = videoRecording.value ?: return
++        videoRecording.value = null
++        recording.stop()
++    }
+ 
+     /**
+      * Mutex used to rebind the camera.
+      */
+     val rebindMutex = Mutex()
+ 
+-    /**
+-     * Mutex used to zoom the camera.
+-     */
+-    private var zoomGestureMutex = Mutex()
++    private var zoomAnimator: ValueAnimator? = null
++
++    fun cancelZoom() {
++        zoomAnimator?.cancel()
++        zoomAnimator = null
++    }
+ 
+     /**
+      * QR image analyzer.
+@@ -487,8 +529,10 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+     /**
+      * The current zoom state.
+      */
+-    val zoomState = cameraController.zoomState.asFlow()
+-        .flowOn(Dispatchers.IO)
++    @OptIn(ExperimentalCoroutinesApi::class)
++    val zoomState = highSpeed.flatMapLatest { binding ->
++        (binding?.camera?.cameraInfo?.zoomState ?: cameraController.zoomState).asFlow()
++    }
+         .stateIn(
+             viewModelScope,
+             started = SharingStarted.WhileSubscribed(),
+@@ -503,20 +547,6 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+             replay = 1
+         )
+ 
+-    @Suppress("MissingPermission")
+-    val location = locationManager.locationFlow(
+-        LocationRequestCompat.Builder(1000)
+-            .setMinUpdateDistanceMeters(1f)
+-            .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
+-            .build()
+-    )
+-        .flowOn(Dispatchers.IO)
+-        .stateIn(
+-            viewModelScope,
+-            started = SharingStarted.WhileSubscribed(),
+-            initialValue = null
+-        )
+-
+     val saveLocation = combine(
+         preferencesRepository.saveLocation,
+         inSingleCaptureMode,
+@@ -530,9 +560,40 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         .stateIn(
+             scope = viewModelScope,
+             started = SharingStarted.Eagerly,
+-            initialValue = preferencesRepository.saveLocation,
++            initialValue = if (inSingleCaptureMode.value) false else preferencesRepository.saveLocation.value,
++        )
++
++    // Permission alone does not opt a capture into location tagging.
++    @OptIn(ExperimentalCoroutinesApi::class)
++    @Suppress("MissingPermission")
++    val location = saveLocation.flatMapLatest { enabled ->
++        if (enabled == true) {
++            locationManager.locationFlow(
++                LocationRequestCompat.Builder(1000)
++                    .setMinUpdateDistanceMeters(1f)
++                    .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
++                    .build()
++            )
++        } else {
++            flowOf(null)
++        }
++    }
++        .flowOn(Dispatchers.IO)
++        .stateIn(
++            viewModelScope,
++            started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
++            initialValue = null
+         )
+ 
++    // Read the preference and grants again. A cached fix or a delayed shutter
++    // must not outlive the user's decision to turn off location tagging.
++    private fun captureLocation() = when {
++        inSingleCaptureMode.value || preferencesRepository.saveLocation.value != true -> null
++        !applicationContext.permissionGranted(android.Manifest.permission.ACCESS_COARSE_LOCATION) -> null
++        !applicationContext.permissionGranted(android.Manifest.permission.ACCESS_FINE_LOCATION) -> null
++        else -> location.value
++    }
++
+     private val batteryIntent = applicationContext.broadcastReceiverFlow(
+         IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+     )
+@@ -592,7 +653,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+             CameraState.IDLE -> true
+             CameraState.COUNTDOWN -> cameraMode == CameraMode.VIDEO
+             CameraState.TAKING_PHOTO -> false
+-            CameraState.PRE_RECORDING_VIDEO -> false
++            CameraState.PRE_RECORDING_VIDEO -> cameraMode == CameraMode.VIDEO
+             CameraState.RECORDING_VIDEO -> true
+             CameraState.RECORDING_VIDEO_PAUSED -> true
+         }
+@@ -788,10 +849,8 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      */
+     val videoMicMode = MutableStateFlow(preferencesRepository.videoMicMode.value)
+ 
+-    /**
+-     * Video [AudioConfig].
+-     */
+-    var videoAudioConfig: AudioConfig = AudioConfig.AUDIO_DISABLED
++    fun needsMicrophonePermission() = videoMicMode.value &&
++            !applicationContext.permissionGranted(android.Manifest.permission.RECORD_AUDIO)
+ 
+     /**
+      * Video [Recording].
+@@ -925,16 +984,20 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+     init {
+         viewModelScope.launch {
+             launch {
+-                flashMode.collectLatest { flashMode ->
+-                    cameraController.flashMode = flashMode
+-                }
++                combine(flashMode, highSpeed) { mode, binding -> mode to binding }
++                    .collectLatest { (mode, binding) ->
++                        if (binding == null) {
++                            cameraController.flashMode = mode
++                        } else {
++                            binding.camera.cameraControl.enableTorch(mode == FlashMode.TORCH)
++                        }
++                    }
+             }
+ 
+             launch {
+                 exposureCompensationIndex.collectLatest { exposureCompensationIndex ->
+-                    cameraController.cameraControl?.setExposureCompensationIndex(
+-                        exposureCompensationIndex
+-                    )
++                    (highSpeed.value?.camera?.cameraControl ?: cameraController.cameraControl)
++                        ?.setExposureCompensationIndex(exposureCompensationIndex)
+                 }
+             }
+ 
+@@ -967,6 +1030,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+     }
+ 
+     override fun onCleared() {
++        cancelZoom()
+         cameraController.unbind()
+ 
+         cameraExecutor.shutdown()
+@@ -1010,6 +1074,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      */
+     fun canRestartCamera() = cameraState.value == CameraState.IDLE
+ 
++    // The shared flow may still replay the outgoing lens in the same UI turn.
++    @JvmSynthetic
++    internal fun isCurrentPhoto(photo: CameraConfiguration.Photo) =
++        _cameraConfiguration.value === photo
++
+     /**
+      * Select another camera.
+      *
+@@ -1024,6 +1093,17 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+         )
+     }
+ 
++    /** Publish only after writing the complete JPEG and applying the user's EXIF preferences. */
++    suspend fun saveMaximumJpeg(jpeg: ByteArray, id: String): Uri {
++        val mirror = id == "1" && preferencesRepository.photoFfcMirror.value
++        val gps = captureLocation()
++        val uri = withContext(Dispatchers.IO) {
++            StorageUtils.saveMaximumJpeg(applicationContext.contentResolver, jpeg, mirror, gps)
++        }
++        mediaRepository.broadcastNewPicture(uri)
++        return uri
++    }
++
+     fun takePhoto() {
+         // Bail out if a photo is already being taken
+         if (cameraState.value == CameraState.TAKING_PHOTO) {
+@@ -1059,12 +1139,11 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+ 
+         // Create output options object which contains file + metadata
+         val timestamp = System.currentTimeMillis()
++        val gps = captureLocation()
+         val outputOptions = StorageUtils.getPhotoMediaStoreOutputOptions(
+             applicationContext.contentResolver,
+             ImageCapture.Metadata().apply {
+-                if (!inSingleCaptureMode.value) {
+-                    location = this@CameraViewModel.location.value
+-                }
++                location = gps
+                 if (cameraFacing.value == CameraFacing.FRONT) {
+                     isReversedHorizontal = preferencesRepository.photoFfcMirror.value
+                 }
+@@ -1128,9 +1207,7 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+                 val rawOutputOptions = StorageUtils.getPhotoMediaStoreOutputOptions(
+                     applicationContext.contentResolver,
+                     ImageCapture.Metadata().apply {
+-                        if (!inSingleCaptureMode.value) {
+-                            location = this@CameraViewModel.location.value
+-                        }
++                        location = gps
+                         if (cameraFacing.value == CameraFacing.FRONT) {
+                             isReversedHorizontal = preferencesRepository.photoFfcMirror.value
+                         }
+@@ -1157,38 +1234,44 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+ 
+     fun captureVideo() {
+         if (cameraState.value != CameraState.IDLE) {
+-            if (cameraController.isRecording) {
+-                // Stop the current recording session.
+-                videoRecording.value?.stop()
+-            }
++            interruptVideo()
+             return
+         }
+ 
++        // The permission can change while the self-timer is running. Stop remains available.
++        if (needsMicrophonePermission()) return
++
++        val config = _cameraConfiguration.value as? CameraConfiguration.Video ?: return
++        val binding = highSpeed.value
++        if (PongHighSpeed.requested(
++                config.camera.cameraId, config.videoQuality, config.videoFrameRate?.value ?: 0
++            ) != (binding != null)
++        ) return
++
+         // Disallow state changes while we are about to prepare for recording video
+         cameraState.value = CameraState.PRE_RECORDING_VIDEO
+ 
+         // Update duration text
+         videoRecordingDuration.value = 0L
+ 
+-        // Create output options object which contains file + metadata
+-        val outputOptions = StorageUtils.getVideoMediaStoreOutputOptions(
+-            applicationContext.contentResolver,
+-            System.currentTimeMillis(),
+-            location.value.takeUnless { inSingleCaptureMode.value }
+-        )
++        // Prime the high-speed range during the shutter sound, before the first frame.
++        binding?.holdRecordingFps()
+ 
+         // Play shutter sound
+         val delayTime = if (cameraSoundsUtils.playStartVideoRecording()) 500L else 0L
+ 
+-        viewModelScope.launch {
++        pendingVideoStart = viewModelScope.launch {
+             delay(delayTime)
+ 
+-            // Start recording
+-            videoRecording.value = cameraController.startRecording(
+-                outputOptions,
+-                videoAudioConfig,
+-                cameraExecutor,
++            if (needsMicrophonePermission() ||
++                binding !== highSpeed.value || config !== _cameraConfiguration.value
+             ) {
++                binding?.releaseRecordingFps()
++                cameraState.value = CameraState.IDLE
++                emitEvent(Event.VideoStartFailed)
++                return@launch
++            }
++            val listener = Consumer<VideoRecordEvent> {
+                 viewModelScope.launch {
+                     videoRecordEvent.emit(it)
+                 }
+@@ -1211,32 +1294,54 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+                     }
+ 
+                     is VideoRecordEvent.Finalize -> {
++                        binding?.releaseRecordingFps()
+                         cameraSoundsUtils.playStopVideoRecording()
+-                        if (it.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
+-                            Log.d(
+-                                LOG_TAG,
+-                                "Video capture succeeded: ${it.outputResults.outputUri}",
+-                            )
+-
+-                            if (!inSingleCaptureMode.value) {
+-                                mediaRepository.broadcastNewVideo(it.outputResults.outputUri)
+-                            }
++                        val uri = StorageUtils.videoResultUri(it)
++                        if (uri == null) {
++                            Log.w(LOG_TAG, "No video result to publish (error ${it.error})")
++                        } else if (!inSingleCaptureMode.value) {
++                            mediaRepository.broadcastNewVideo(uri)
+                         }
+                         cameraState.value = CameraState.IDLE
+                         videoRecording.value = null
+                     }
+                 }
+             }
++            // Dispatch on main so a fast Finalize cannot precede storing the Recording.
++            val executor = ContextCompat.getMainExecutor(applicationContext)
++            try {
++                val outputOptions = StorageUtils.getVideoMediaStoreOutputOptions(
++                    applicationContext.contentResolver,
++                    System.currentTimeMillis(),
++                    captureLocation()
++                )
++                videoRecording.value = if (binding != null) {
++                    val pending = binding.recorder.prepareRecording(applicationContext, outputOptions)
++                    if (videoMicMode.value) pending.withAudioEnabled()
++                    pending.start(executor, listener)
++                } else {
++                    val audio = if (videoMicMode.value) AudioConfig.create(true) else AudioConfig.AUDIO_DISABLED
++                    cameraController.startRecording(outputOptions, audio, executor, listener)
++                }
++            } catch (e: RuntimeException) {
++                if (e !is IllegalStateException && e !is IllegalArgumentException && e !is SecurityException) {
++                    throw e
++                }
++                binding?.releaseRecordingFps()
++                Log.w(LOG_TAG, "Recorder rejected start", e)
++                videoRecording.value = null
++                cameraState.value = CameraState.IDLE
++                emitEvent(Event.VideoStartFailed)
++            }
+         }
+     }
+ 
+     fun onVideoRecordingStateButtonPress() {
++        val recording = videoRecording.value ?: return
+         when (cameraState.value) {
+-            CameraState.RECORDING_VIDEO -> videoRecording.value?.pause()
+-            CameraState.RECORDING_VIDEO_PAUSED -> videoRecording.value?.resume()
+-            else -> error(
+-                "videoRecordingStateButton clicked while in invalid state: ${cameraState.value}"
+-            )
++            CameraState.RECORDING_VIDEO -> recording.pause()
++            CameraState.RECORDING_VIDEO_PAUSED -> recording.resume()
++            else -> return
+         }
+     }
+ 
+@@ -1510,14 +1615,8 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      *
+      * @param videoMicrophoneEnabled Whether the video microphone should be enabled
+      */
+-    @Suppress("MissingPermission")
+     fun setVideoMicrophoneEnabled(videoMicrophoneEnabled: Boolean) {
+-        videoAudioConfig = when (videoMicrophoneEnabled) {
+-            true -> AudioConfig.create(true)
+-            false -> AudioConfig.AUDIO_DISABLED
+-        }
+-
+-        videoRecording.value?.mute(!videoMicrophoneEnabled)
++        videoRecording.value?.takeIf { it.isAudioSourceConfigured }?.mute(!videoMicrophoneEnabled)
+ 
+         this.videoMicMode.value = videoMicrophoneEnabled
+ 
+@@ -1543,26 +1642,28 @@ class CameraViewModel(application: Application) : ApertureViewModel(application)
+      * @param zoomRatio The zoom ratio to apply
+      */
+     fun smoothZoom(zoomRatio: Float) {
+-        val acquired = zoomGestureMutex.tryLock()
+-        if (!acquired) {
+-            return
+-        }
+-
+-        val zoomState = zoomState.value ?: return
+-
+-        ValueAnimator.ofFloat(
++        // A reset or second lens tap supersedes an unfinished animation.
++        cancelZoom()
++        val binding = highSpeed.value
++        val zoomState = (binding?.camera?.cameraInfo?.zoomState ?: cameraController.zoomState).value
++            ?: return
++        val animator = ValueAnimator.ofFloat(
+             zoomState.zoomRatio,
+             zoomRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+         ).apply {
+             addUpdateListener {
+-                cameraController.setZoomRatio(it.animatedValue as Float)
+-            }
+-            addListener(
+-                onEnd = {
+-                    zoomGestureMutex.unlock()
++                if (binding === highSpeed.value) {
++                    val ratio = it.animatedValue as Float
++                    if (binding != null) binding.camera.cameraControl.setZoomRatio(ratio)
++                    else cameraController.setZoomRatio(ratio)
+                 }
+-            )
+-        }.start()
++            }
++            addListener(onEnd = {
++                if (zoomAnimator === it) zoomAnimator = null
++            })
++        }
++        zoomAnimator = animator
++        animator.start()
+     }
+ 
+     /**
+diff --git a/app/soong/androidx/camera/core/imagecapture/FileUtil.java b/app/soong/androidx/camera/core/imagecapture/FileUtil.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2816ff7b0e9d5245ac22135e5d4f075eb2c523b5
+--- /dev/null
++++ b/app/soong/androidx/camera/core/imagecapture/FileUtil.java
+@@ -0,0 +1,299 @@
++/*
++ * Copyright 2024 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Pong local changes to AndroidX camera-core 1.7.0-rc01.
++// Based on the AOSP 1.7.0-alpha02 source, with rc01 temporary directory
++// handling restored and checked against the bundled bytecode. Confirm
++// publication after close and roll back only this URI's pending row.
++package androidx.camera.core.imagecapture;
++
++import static androidx.camera.core.ImageCapture.ERROR_FILE_IO;
++
++import static java.util.Objects.requireNonNull;
++
++import android.content.ContentResolver;
++import android.content.ContentValues;
++import android.net.Uri;
++import android.os.Build;
++import android.provider.MediaStore;
++
++import androidx.camera.core.ImageCapture;
++import androidx.camera.core.ImageCaptureException;
++import androidx.camera.core.Logger;
++import androidx.camera.core.impl.utils.Exif;
++
++import org.jspecify.annotations.NonNull;
++import org.jspecify.annotations.Nullable;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileNotFoundException;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.UUID;
++
++/**
++ * Utility class for file read and write operations.
++ */
++public final class FileUtil {
++
++    private static final String TAG = "FileUtil";
++    private static final String TEMP_FILE_PREFIX = "CameraX";
++    private static final String TEMP_FILE_SUFFIX = ".tmp";
++    private static final int COPY_BUFFER_SIZE = 1024;
++    private static final int PENDING = 1;
++    private static final int NOT_PENDING = 0;
++
++    private FileUtil() {}
++
++    /**
++     * Creates a temporary Dng file.
++     */
++    static @NonNull File createTempFile(ImageCapture.@NonNull OutputFileOptions options)
++            throws ImageCaptureException {
++        try {
++            File appProvidedFile = options.getFile();
++            if (appProvidedFile != null) {
++                // For saving-to-file case, write to the target folder and rename for better
++                // performance. The file extensions must be the same as app provided to avoid the
++                // directory access problem.
++                File parent = appProvidedFile.getParentFile();
++                if (parent != null && !parent.exists()) {
++                    parent.mkdirs();
++                }
++                return new File(parent,
++                        TEMP_FILE_PREFIX + UUID.randomUUID().toString()
++                                + getFileExtensionWithDot(appProvidedFile));
++            } else {
++                File directory = null;
++                String tmp = System.getProperty("java.io.tmpdir");
++                if (tmp != null) {
++                    directory = new File(tmp);
++                    if (!directory.exists()) {
++                        directory.mkdirs();
++                    }
++                }
++                return File.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, directory);
++            }
++        } catch (IOException e) {
++            throw new ImageCaptureException(ERROR_FILE_IO, "Failed to create temp file.", e);
++        }
++    }
++
++    /**
++     * Updates exif data.
++     *
++     * @param tempFile
++     * @param originalExif
++     * @param options
++     * @param rotationDegrees
++     * @throws ImageCaptureException
++     */
++    static void updateFileExif(
++            @NonNull File tempFile,
++            @NonNull Exif originalExif,
++            ImageCapture.@NonNull OutputFileOptions options,
++            int rotationDegrees)
++            throws ImageCaptureException {
++        try {
++            // Create new exif based on the original exif.
++            Exif exif = Exif.createFromFile(tempFile);
++            originalExif.copyToCroppedImage(exif);
++
++            if (exif.getRotation() == 0 && rotationDegrees != 0) {
++                // When the HAL does not handle rotation, exif rotation is 0. In which case we
++                // apply the packet rotation.
++                // See: EXIF_ROTATION_AVAILABILITY
++                exif.rotate(rotationDegrees);
++            }
++
++            // Overwrite exif based on metadata.
++            ImageCapture.Metadata metadata = options.getMetadata();
++            if (metadata.isReversedHorizontal()) {
++                exif.flipHorizontally();
++            }
++            if (metadata.isReversedVertical()) {
++                exif.flipVertically();
++            }
++            if (metadata.getLocation() != null) {
++                exif.attachLocation(metadata.getLocation());
++            }
++            exif.save();
++        } catch (IOException e) {
++            throw new ImageCaptureException(ERROR_FILE_IO, "Failed to update Exif data", e);
++        }
++    }
++
++    /**
++     * Copies the file to target, deletes the original file and returns the target's {@link Uri}.
++     *
++     * @return null if the target is {@link OutputStream}.
++     */
++    static @Nullable Uri moveFileToTarget(
++            @NonNull File tempFile, ImageCapture.@NonNull OutputFileOptions options)
++            throws ImageCaptureException {
++        Uri uri = null;
++        try {
++            if (isSaveToMediaStore(options)) {
++                uri = copyFileToMediaStore(tempFile, options);
++            } else if (isSaveToOutputStream(options)) {
++                copyFileToOutputStream(tempFile, requireNonNull(options.getOutputStream()));
++            } else if (isSaveToFile(options)) {
++                uri = copyFileToFile(tempFile, requireNonNull(options.getFile()));
++            }
++        } catch (IOException e) {
++            throw new ImageCaptureException(
++                    ERROR_FILE_IO, "Failed to write to OutputStream.", null);
++        } finally {
++            tempFile.delete();
++        }
++        return uri;
++    }
++
++    private static String getFileExtensionWithDot(File file) {
++        String fileName = file.getName();
++        int dotIndex = fileName.lastIndexOf('.');
++        if (dotIndex >= 0) {
++            return fileName.substring(dotIndex);
++        } else {
++            return "";
++        }
++    }
++
++    private static Uri copyFileToMediaStore(
++            @NonNull File file,
++            ImageCapture.@NonNull OutputFileOptions options)
++            throws ImageCaptureException {
++        ContentResolver contentResolver = requireNonNull(options.getContentResolver());
++        ContentValues values = options.getContentValues() != null
++                ? new ContentValues(options.getContentValues())
++                : new ContentValues();
++
++        setContentValuePendingFlag(values, PENDING);
++        Uri uri = null;
++        try {
++            Logger.d(TAG, "copyFileToMediaStore: inserting values to MediaStore");
++            uri = contentResolver.insert(options.getSaveCollection(), values);
++            Logger.d(TAG, "copyFileToMediaStore: insert success");
++            if (uri == null) {
++                throw new ImageCaptureException(
++                        ERROR_FILE_IO, "Failed to insert a MediaStore URI.", null);
++            }
++            copyTempFileToUri(file, uri, contentResolver);
++            updateUriPendingStatus(uri, contentResolver, NOT_PENDING);
++            return uri;
++        } catch (IOException | RuntimeException e) {
++            if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++                try {
++                    // A provider can commit the update before the reply is lost.
++                    // Never remove a published photo on an ambiguous response.
++                    int count = contentResolver.delete(uri,
++                            MediaStore.Images.Media.IS_PENDING + " = ?", new String[]{"1"});
++                    if (count < 0 || count > 1) {
++                        e.addSuppressed(new IOException("Unexpected pending cleanup count"));
++                    }
++                } catch (RuntimeException cleanup) {
++                    if (cleanup != e) {
++                        e.addSuppressed(cleanup);
++                    }
++                }
++            }
++            throw new ImageCaptureException(
++                    ERROR_FILE_IO, "Failed to write to MediaStore URI: " + uri, e);
++        }
++    }
++
++    private static Uri copyFileToFile(@NonNull File source, @NonNull File target)
++            throws ImageCaptureException {
++        // Normally File#renameTo will overwrite the targetFile even if it already exists.
++        // Just in case of unexpected behavior on certain platforms or devices, delete the
++        // target file before renaming.
++        if (target.exists()) {
++            target.delete();
++        }
++        if (!source.renameTo(target)) {
++            throw new ImageCaptureException(
++                    ERROR_FILE_IO,
++                    "Failed to overwrite the file: " + target.getAbsolutePath(),
++                    null);
++        }
++        return Uri.fromFile(target);
++    }
++
++    /**
++     * Copies temp file to {@link Uri}.
++     */
++    private static void copyTempFileToUri(
++            @NonNull File tempFile,
++            @NonNull Uri uri,
++            @NonNull ContentResolver contentResolver) throws IOException {
++        try (OutputStream outputStream = contentResolver.openOutputStream(uri)) {
++            if (outputStream == null) {
++                throw new FileNotFoundException(uri + " cannot be resolved.");
++            }
++            copyFileToOutputStream(tempFile, outputStream);
++        }
++    }
++
++    @SuppressWarnings("IOStreamConstructor")
++    private static void copyFileToOutputStream(@NonNull File file,
++            @NonNull OutputStream outputStream)
++            throws IOException {
++        try (InputStream in = new FileInputStream(file)) {
++            byte[] buf = new byte[COPY_BUFFER_SIZE];
++            int len;
++            while ((len = in.read(buf)) > 0) {
++                outputStream.write(buf, 0, len);
++            }
++        }
++    }
++
++    /**
++     * Clears IS_PENDING only after closing the stream for {@link Uri}.
++     */
++    private static void updateUriPendingStatus(@NonNull Uri outputUri,
++            @NonNull ContentResolver contentResolver, int isPending) throws IOException {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            ContentValues values = new ContentValues();
++            setContentValuePendingFlag(values, isPending);
++            if (contentResolver.update(outputUri, values, null, null) != 1) {
++                throw new IOException("Unconfirmed MediaStore publication");
++            }
++        }
++    }
++
++    /** Set IS_PENDING flag to {@link ContentValues}. */
++    private static void setContentValuePendingFlag(@NonNull ContentValues values, int isPending) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            values.put(MediaStore.Images.Media.IS_PENDING, isPending);
++        }
++    }
++
++    private static boolean isSaveToMediaStore(ImageCapture.OutputFileOptions outputFileOptions) {
++        return outputFileOptions.getSaveCollection() != null
++                && outputFileOptions.getContentResolver() != null
++                && outputFileOptions.getContentValues() != null;
++    }
++
++    private static boolean isSaveToFile(ImageCapture.OutputFileOptions outputFileOptions) {
++        return outputFileOptions.getFile() != null;
++    }
++
++    private static boolean isSaveToOutputStream(ImageCapture.OutputFileOptions outputFileOptions) {
++        return outputFileOptions.getOutputStream() != null;
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt b/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..62aee473ad9a42cbe52adc2fcf59d0561add6124
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt
+@@ -0,0 +1,28 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.aperture.models
++
++import android.util.Size
++import androidx.camera.core.resolutionselector.ResolutionFilter
++import kotlin.math.abs
++
++/** Prefer a slightly padded 4:3 sensor size over a smaller exact match. */
++class NativeJpegFilter(private val active: Size) : ResolutionFilter {
++    override fun filter(supportedSizes: List<Size>, rotationDegrees: Int): List<Size> {
++        val first = supportedSizes.firstOrNull() ?: return supportedSizes
++        // Sizes are in sensor coordinates. Keep CameraX's order for every fallback.
++        if (active.width < first.width || active.height < first.height ||
++            supportedSizes.indexOf(active) <= 0
++        ) return supportedSizes
++
++        val error = abs(3L * active.width - 4L * active.height)
++        if (error > 3L * 16 || error * 200 > 4L * active.height) return supportedSizes
++
++        return supportedSizes.toMutableList().apply {
++            remove(active)
++            add(0, active)
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..b692bd35c078442f43cabb6387dd23ec4a0f3dd6
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+@@ -0,0 +1,209 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package org.lineageos.aperture.utils;
++
++import android.hardware.camera2.CaptureRequest;
++import android.media.CamcorderProfile;
++import android.media.MediaCodecInfo;
++import android.media.MediaFormat;
++import android.media.MediaRecorder;
++import android.os.Build;
++import android.util.Range;
++import android.util.Size;
++
++import androidx.camera.camera2.interop.Camera2CameraControl;
++import androidx.camera.camera2.interop.Camera2CameraInfo;
++import androidx.camera.camera2.interop.CaptureRequestOptions;
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
++import androidx.camera.core.Camera;
++import androidx.camera.core.CameraInfo;
++import androidx.camera.core.Preview;
++import androidx.camera.core.SurfaceRequest;
++import androidx.camera.core.impl.CameraInfoInternal;
++import androidx.camera.core.impl.EncoderProfilesProvider;
++import androidx.camera.core.impl.EncoderProfilesProxy;
++import androidx.camera.core.impl.ForwardingCameraInfo;
++import androidx.camera.core.impl.Observable;
++import androidx.camera.core.impl.Timebase;
++import androidx.camera.lifecycle.ProcessCameraProvider;
++import androidx.camera.video.EncoderProfilesResolver;
++import androidx.camera.video.HighSpeedVideoSessionConfig;
++import androidx.camera.video.MediaSpec;
++import androidx.camera.video.Quality;
++import androidx.camera.video.QualitySelector;
++import androidx.camera.video.Recorder;
++import androidx.camera.video.StreamInfo;
++import androidx.camera.video.VideoCapabilities;
++import androidx.camera.video.VideoCapture;
++import androidx.camera.video.VideoOutput;
++import androidx.camera.view.PreviewView;
++import androidx.lifecycle.LifecycleOwner;
++
++import java.util.Collections;
++
++/**
++ * CameraController rejects HighSpeedVideoSessionConfig. Only the Pong rear UHD120
++ * mode uses the provider directly. The same PreviewView and Recorder handle the
++ * viewfinder and video for the lifetime of this binding.
++ */
++@androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
++public final class PongHighSpeed {
++    private static final int LOCAL_HEVC_BITRATE = 42_000_000;
++    private static final Size SIZE = new Size(3840, 2160);
++    private static final Range<Integer> FPS = new Range<>(120, 120);
++    private final ProcessCameraProvider provider;
++    private final HighSpeedVideoSessionConfig session;
++    public final Camera camera;
++    public final Recorder recorder;
++
++    public static boolean requested(String id, Quality quality, int fps) {
++        return "Pong".equals(Build.DEVICE) && "0".equals(id) && quality == Quality.UHD && fps == 120;
++    }
++
++    public PongHighSpeed(ProcessCameraProvider provider, LifecycleOwner owner,
++            PreviewView view, int mirrorMode) {
++        this.provider = provider;
++        CameraInfoInternal main = null;
++        for (CameraInfo info : provider.getAvailableCameraInfos()) {
++            if (info instanceof CameraInfoInternal && "0".equals(Camera2CameraInfo.from(info).getCameraId())) {
++                main = (CameraInfoInternal) info;
++                break;
++            }
++        }
++        if (!"Pong".equals(Build.DEVICE) || main == null || !main.isHighSpeedSupported()
++                || !main.getSupportedHighSpeedResolutionsFor(FPS).contains(SIZE)
++                || !Recorder.getSupportedVideoMimeTypes().contains(MediaFormat.MIMETYPE_VIDEO_HEVC)) {
++            throw new IllegalArgumentException("UHD120 HEVC unavailable");
++        }
++        boolean localProfile = !main.getEncoderProfilesProvider().hasProfile(
++                CamcorderProfile.QUALITY_HIGH_SPEED_2160P);
++        Recorder.Builder builder = new Recorder.Builder()
++                .setQualitySelector(QualitySelector.from(Quality.UHD))
++                .setVideoMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC);
++        // The resolver can fall back to a scaled 720p bitrate despite the local
++        // profile. Keep the two in sync without overriding a system UHD120 profile.
++        if (localProfile) builder.setTargetVideoEncodingBitRate(LOCAL_HEVC_BITRATE);
++        recorder = builder.build();
++        VideoOutput output = localProfile ? new LocalOutput(recorder, main) : recorder;
++        VideoCapture<VideoOutput> capture = new VideoCapture.Builder<>(output)
++                .setMirrorMode(mirrorMode).build();
++        Preview preview = new Preview.Builder().build();
++        preview.setSurfaceProvider(view.getSurfaceProvider());
++        session = new HighSpeedVideoSessionConfig.Builder(capture).setPreview(preview)
++                .setFrameRateRange(FPS).setSlowMotionEnabled(false).build();
++        try {
++            camera = provider.bindToLifecycle(owner, main.getCameraSelector(), session);
++            if (!provider.isBound(session) || capture.getAttachedStreamSpec() == null
++                    || !SIZE.equals(capture.getAttachedStreamSpec().getResolution())
++                    || !FPS.equals(capture.getAttachedStreamSpec().getExpectedFrameRateRange())) {
++                throw new IllegalStateException("UHD120 negotiation failed");
++            }
++        } catch (RuntimeException failure) {
++            close();
++            throw failure;
++        }
++    }
++
++    private boolean holdingFps;
++
++    // CameraX switches to the variable preview range when the recorder pauses.
++    // On Pong that transition stalls video for about half a second on resume.
++    // This session owns the interop options. Release them even on abort/unbind.
++    public void holdRecordingFps() {
++        if (holdingFps) return;
++        Camera2CameraControl.from(camera.getCameraControl()).addCaptureRequestOptions(
++                new CaptureRequestOptions.Builder()
++                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, FPS)
++                        .build());
++        holdingFps = true;
++    }
++
++    public void releaseRecordingFps() {
++        if (!holdingFps) return;
++        holdingFps = false;
++        Camera2CameraControl.from(camera.getCameraControl()).clearCaptureRequestOptions();
++    }
++
++    public void close() {
++        releaseRecordingFps();
++        if (provider.isBound(session)) provider.unbind(session);
++    }
++
++    // Some Pong builds expose the sensor mode, but omit the corresponding
++    // camcorder profile. Supply only the missing entries to this recorder.
++    // These are the locally qualified SDR settings, not system-wide overrides.
++    private static final class LocalProfiles implements EncoderProfilesProvider {
++        private final EncoderProfilesProvider base;
++        private final EncoderProfilesProxy uhd;
++
++        LocalProfiles(EncoderProfilesProvider base) {
++            this.base = base;
++            uhd = EncoderProfilesProxy.ImmutableEncoderProfilesProxy.create(
++                    30, MediaRecorder.OutputFormat.MPEG_4,
++                    Collections.singletonList(EncoderProfilesProxy.AudioProfileProxy.create(
++                            MediaRecorder.AudioEncoder.AAC, MediaFormat.MIMETYPE_AUDIO_AAC,
++                            96000, 48000, 1, MediaCodecInfo.CodecProfileLevel.AACObjectLC)),
++                    Collections.singletonList(EncoderProfilesProxy.VideoProfileProxy.create(
++                            MediaRecorder.VideoEncoder.HEVC, MediaFormat.MIMETYPE_VIDEO_HEVC,
++                            LOCAL_HEVC_BITRATE, 120, 3840, 2160, -1, 8, 0, 0)));
++        }
++
++        private boolean local(int quality) {
++            return (quality == CamcorderProfile.QUALITY_HIGH_SPEED_2160P
++                    || quality == CamcorderProfile.QUALITY_HIGH_SPEED_HIGH
++                    || quality == CamcorderProfile.QUALITY_HIGH_SPEED_LOW) && !base.hasProfile(quality);
++        }
++
++        @Override public boolean hasProfile(int quality) {
++            return local(quality) || base.hasProfile(quality);
++        }
++
++        @Override public EncoderProfilesProxy getAll(int quality) {
++            return local(quality) ? uhd : base.getAll(quality);
++        }
++    }
++
++    // Keep the real recorder in charge of surfaces, stream state and encoding.
++    // Only the two CameraX profile lookups use the local view of the camera.
++    private static final class LocalOutput implements VideoOutput {
++        private final Recorder recorder;
++        private final CameraInfo profiles;
++
++        LocalOutput(Recorder recorder, CameraInfoInternal camera) {
++            this.recorder = recorder;
++            profiles = new ForwardingCameraInfo(camera) {
++                private final EncoderProfilesProvider local =
++                        new LocalProfiles(camera.getEncoderProfilesProvider());
++
++                @Override public EncoderProfilesProvider getEncoderProfilesProvider() {
++                    return local;
++                }
++            };
++        }
++
++        @Override public VideoCapabilities getMediaCapabilities(CameraInfo info, int type) {
++            return recorder.getMediaCapabilities(profiles, type);
++        }
++
++        @Override public EncoderProfilesResolver getEncoderProfilesResolver(CameraInfo info, int type) {
++            return recorder.getEncoderProfilesResolver(profiles, type);
++        }
++
++        @Override public void onValidateConfig() { recorder.onValidateConfig(); }
++        @Override public boolean isQualitySelectorDefault() { return false; }
++        @Override public Observable<Boolean> isSourceStreamRequired() { return recorder.isSourceStreamRequired(); }
++        @Override public Observable<StreamInfo> getStreamInfo() { return recorder.getStreamInfo(); }
++        @Override public Observable<MediaSpec> getMediaSpec() { return recorder.getMediaSpec(); }
++
++        @Override public void onSourceStateChanged(SourceState state) {
++            recorder.onSourceStateChanged(state);
++        }
++
++        @Override public void onSurfaceRequested(SurfaceRequest request) {
++            recorder.onSurfaceRequested(request);
++        }
++
++        @Override public void onSurfaceRequested(SurfaceRequest request, Timebase timebase, boolean gl) {
++            recorder.onSurfaceRequested(request, timebase, gl);
++        }
++    }
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c52d03c262b5fca4935e3807588feac65b776a1e
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+@@ -0,0 +1,286 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package org.lineageos.aperture.utils;
++
++import android.annotation.SuppressLint;
++import android.graphics.BitmapFactory;
++import android.graphics.ImageFormat;
++import android.graphics.Rect;
++import android.hardware.camera2.*;
++import android.hardware.camera2.params.OutputConfiguration;
++import android.hardware.camera2.params.SessionConfiguration;
++import android.hardware.camera2.params.StreamConfigurationMap;
++import android.media.Image;
++import android.media.ImageReader;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Range;
++import android.util.Size;
++import android.view.Surface;
++
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.TimeUnit;
++
++/** One maximum JPEG with separate rear exposure metering. Only use after releasing CameraX, on a worker thread. */
++public final class PongJpegSession {
++    private PongJpegSession() {}
++
++    // Public Camera2 on Pong rejects a full, exact 1x request in maximum pixel mode.
++    // Preserve the actual ratio in the metadata. Never set an explicit crop as well.
++    private static final float MAX_MODE_ZOOM = 1.0001f;
++    private static final int MAX_MODE = CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION;
++
++    public static final class Result {
++        public final byte[] jpeg;
++        public final long timestamp;
++        public final int width, height, orientation;
++        public final float zoom;
++        Result(byte[] jpeg, long timestamp, int width, int height, int orientation, float zoom) {
++            this.jpeg = jpeg;
++            this.timestamp = timestamp;
++            this.width = width;
++            this.height = height;
++            this.orientation = orientation;
++            this.zoom = zoom;
++        }
++    }
++
++    private static boolean contains(Size[] sizes, Size output) {
++        return sizes != null && Arrays.asList(sizes).contains(output);
++    }
++
++    // Only the already selected, enumerated Pong ultra-wide. Main also reports
++    // 8160x6144 as a JPEG size, so a size match alone cannot identify JN1.
++    private static boolean hasUltraWideFocalLength(float[] focalLengths) {
++        return focalLengths != null && focalLengths.length == 1
++                && Math.abs(focalLengths[0] - 2.15f) <= 0.01f;
++    }
++
++    public static Size supported(String id, CameraCharacteristics c) {
++        if (Build.VERSION.SDK_INT < 31 || !"Pong".equalsIgnoreCase(Build.DEVICE)) return null;
++        final Size size;
++        final int facing;
++        if ("0".equals(id)) {
++            size = new Size(8192, 6144);
++            facing = CameraCharacteristics.LENS_FACING_BACK;
++        } else if ("1".equals(id)) {
++            size = new Size(6560, 4928);
++            facing = CameraCharacteristics.LENS_FACING_FRONT;
++        } else if ("2".equals(id) && hasUltraWideFocalLength(
++                c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))) {
++            // Require every additional field used below before offering this new lens.
++            List<CaptureResult.Key<?>> results = c.getAvailableCaptureResultKeys();
++            if (results == null || !results.contains(CaptureResult.SENSOR_TIMESTAMP)
++                    || !results.contains(CaptureResult.SENSOR_PIXEL_MODE)
++                    || !results.contains(CaptureResult.CONTROL_ZOOM_RATIO)) return null;
++            size = new Size(8160, 6144);
++            facing = CameraCharacteristics.LENS_FACING_BACK;
++        } else return null;
++        if (!Integer.valueOf(facing).equals(c.get(CameraCharacteristics.LENS_FACING))) return null;
++        Rect active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
++        Range<Float> range = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
++        StreamConfigurationMap map =
++                c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
++        List<CaptureRequest.Key<?>> keys = c.getAvailableCaptureRequestKeys();
++        if (active == null || active.width() != size.getWidth() || active.height() != size.getHeight()
++                || range == null || !range.contains(MAX_MODE_ZOOM) || map == null || keys == null
++                || !keys.contains(CaptureRequest.SENSOR_PIXEL_MODE)
++                || !keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO)
++                || !keys.contains(CaptureRequest.JPEG_ORIENTATION)
++                || ("2".equals(id) && (!keys.contains(CaptureRequest.FLASH_MODE)
++                    || !keys.contains(CaptureRequest.JPEG_QUALITY)))
++                || !(contains(map.getOutputSizes(ImageFormat.JPEG), size)
++                    || contains(map.getHighResolutionOutputSizes(ImageFormat.JPEG), size))) return null;
++        if (!"1".equals(id)) {
++            StreamConfigurationMap normal = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
++            List<CaptureResult.Key<?>> results = c.getAvailableCaptureResultKeys();
++            if (normal == null || !contains(normal.getOutputSizes(ImageFormat.YUV_420_888), METER_SIZE)
++                    || !keys.contains(CaptureRequest.CONTROL_AE_MODE)
++                    || results == null || !results.contains(CaptureResult.CONTROL_AE_STATE)) return null;
++        }
++        return size;
++    }
++
++    private static final Size METER_SIZE = new Size(640, 480);
++
++    private static final class Pending {
++        final CompletableFuture<CameraDevice> device = new CompletableFuture<>();
++        final CompletableFuture<CameraCaptureSession> session = new CompletableFuture<>();
++        final CompletableFuture<TotalCaptureResult> metadata = new CompletableFuture<>();
++        final CompletableFuture<Boolean> exposed = new CompletableFuture<>();
++        final CompletableFuture<Boolean> buffer = new CompletableFuture<>();
++
++        void fail(String why) {
++            IOException e = new IOException(why);
++            device.completeExceptionally(e);
++            session.completeExceptionally(e);
++            exposed.completeExceptionally(e);
++            metadata.completeExceptionally(e);
++            buffer.completeExceptionally(e);
++        }
++    }
++
++    // CameraX has closed, so its converged exposure no longer applies. Running
++    // the first still request cold gave ISO 50 even in dim indoor light.
++    // The metering stream and the remosaic JPEG must use separate requests.
++    private static void meter(CameraDevice camera, CameraCaptureSession session,
++                              ImageReader preview, Handler main, Pending pending) throws Exception {
++        preview.setOnImageAvailableListener(reader -> {
++            try (Image ignored = reader.acquireLatestImage()) {
++                // Drain only. No preview pixels leave the reader.
++            } catch (IllegalStateException e) {
++                pending.exposed.completeExceptionally(e);
++            }
++        }, main);
++        CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
++        request.addTarget(preview.getSurface());
++        request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
++        request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
++        session.setRepeatingRequest(request.build(), new CameraCaptureSession.CaptureCallback() {
++            private int stable;
++            @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r,
++                                                      TotalCaptureResult result) {
++                Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
++                if (ae == null || (ae != CaptureResult.CONTROL_AE_STATE_CONVERGED
++                        && ae != CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)) {
++                    stable = 0;
++                    return;
++                }
++                if (++stable == 3) pending.exposed.complete(true);
++            }
++
++            @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r,
++                                                  CaptureFailure failure) {
++                pending.exposed.completeExceptionally(new IOException("Exposure metering failed"));
++            }
++        }, main);
++        pending.exposed.get(3, TimeUnit.SECONDS);
++        session.stopRepeating();
++    }
++
++    /** Rotation is the rounded orientation of the device, not the display surface rotation. */
++    @SuppressLint("MissingPermission") // The activity checks CAMERA before releasing its preview.
++    public static Result capture(CameraManager manager, String id, int rotation, Runnable started)
++            throws Exception {
++        if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("Main thread");
++        if ("2".equals(id) && !Arrays.asList(manager.getCameraIdList()).contains(id))
++            throw new IllegalArgumentException("Selected ultra-wide camera is no longer available");
++        CameraCharacteristics c = manager.getCameraCharacteristics(id);
++        Size size = supported(id, c);
++        Integer sensor = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
++        if (size == null || sensor == null || rotation < 0 || rotation >= 360 || rotation % 90 != 0)
++            throw new IllegalArgumentException("Unqualified camera or rotation");
++        int orientation = (sensor + ("1".equals(id) ? -rotation : rotation) + 360) % 360;
++        Handler main = new Handler(Looper.getMainLooper());
++        Pending pending = new Pending();
++        ImageReader reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.JPEG, 2);
++        ImageReader preview = null;
++        try {
++            reader.setOnImageAvailableListener(r -> pending.buffer.complete(true), main);
++            manager.openCamera(id, new CameraDevice.StateCallback() {
++                @Override public void onOpened(CameraDevice d) {
++                    if (!pending.device.complete(d)) d.close();
++                }
++                @Override public void onDisconnected(CameraDevice d) {
++                    pending.fail("Camera disconnected");
++                    d.close();
++                }
++                @Override public void onError(CameraDevice d, int error) {
++                    pending.fail("Camera error " + error);
++                    d.close();
++                }
++            }, main);
++            CameraDevice camera = pending.device.get(5, TimeUnit.SECONDS);
++            Surface target = reader.getSurface();
++            OutputConfiguration stream = new OutputConfiguration(target);
++            stream.addSensorPixelModeUsed(MAX_MODE);
++            List<OutputConfiguration> outputs = Collections.singletonList(stream);
++            if (!"1".equals(id)) {
++                preview = ImageReader.newInstance(METER_SIZE.getWidth(), METER_SIZE.getHeight(),
++                        ImageFormat.YUV_420_888, 2);
++                OutputConfiguration metering = new OutputConfiguration(preview.getSurface());
++                metering.addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_DEFAULT);
++                outputs = Arrays.asList(metering, stream);
++            }
++            camera.createCaptureSession(new SessionConfiguration(
++                    SessionConfiguration.SESSION_REGULAR, outputs,
++                    main::post, new CameraCaptureSession.StateCallback() {
++                @Override public void onConfigured(CameraCaptureSession s) {
++                    if (!pending.session.complete(s)) s.close();
++                }
++                @Override public void onConfigureFailed(CameraCaptureSession s) {
++                    pending.fail("Maximum JPEG session rejected");
++                    s.close();
++                }
++            }));
++            CameraCaptureSession session = pending.session.get(5, TimeUnit.SECONDS);
++            CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
++            request.addTarget(target);
++            if (preview != null) {
++                meter(camera, session, preview, main, pending);
++                request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
++            }
++            request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
++            request.set(CaptureRequest.SENSOR_PIXEL_MODE, MAX_MODE);
++            request.set(CaptureRequest.CONTROL_ZOOM_RATIO, MAX_MODE_ZOOM);
++            request.set(CaptureRequest.JPEG_ORIENTATION, orientation);
++            request.set(CaptureRequest.JPEG_QUALITY, (byte) 95);
++            if (Thread.interrupted()) throw new InterruptedException();
++            session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
++                @Override public void onCaptureStarted(CameraCaptureSession s, CaptureRequest r,
++                                                        long timestamp, long frame) {
++                    started.run();
++                }
++                @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r,
++                                                          TotalCaptureResult result) {
++                    pending.metadata.complete(result);
++                }
++                @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r,
++                                                       CaptureFailure failure) {
++                    pending.fail("Maximum JPEG capture failed");
++                }
++                @Override public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest r,
++                                                           Surface output, long frame) {
++                    pending.fail("Lost maximum JPEG buffer");
++                }
++            }, main);
++            TotalCaptureResult result = pending.metadata.get(7, TimeUnit.SECONDS);
++            pending.buffer.get(4, TimeUnit.SECONDS);
++            try (Image image = reader.acquireNextImage()) {
++                Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
++                Float zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
++                if (image == null || timestamp == null || image.getTimestamp() != timestamp
++                        || !Integer.valueOf(MAX_MODE).equals(result.get(CaptureResult.SENSOR_PIXEL_MODE))
++                        || zoom == null || zoom != MAX_MODE_ZOOM || image.getFormat() != ImageFormat.JPEG)
++                    throw new IOException("Unexpected JPEG result");
++                ByteBuffer plane = image.getPlanes()[0].getBuffer();
++                byte[] jpeg = new byte[plane.remaining()];
++                plane.get(jpeg);
++                BitmapFactory.Options bounds = new BitmapFactory.Options();
++                bounds.inJustDecodeBounds = true;
++                BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
++                if (!"image/jpeg".equals(bounds.outMimeType) || jpeg.length < 4
++                        || jpeg[0] != -1 || jpeg[1] != (byte) 0xd8
++                        || jpeg[jpeg.length - 2] != -1 || jpeg[jpeg.length - 1] != (byte) 0xd9
++                        || !((bounds.outWidth == size.getWidth() && bounds.outHeight == size.getHeight())
++                        || (orientation % 180 == 90 && bounds.outWidth == size.getHeight()
++                            && bounds.outHeight == size.getWidth()))) throw new IOException("JPEG geometry");
++                return new Result(jpeg, timestamp, bounds.outWidth, bounds.outHeight, orientation, zoom);
++            }
++        } finally {
++            // Complete first so even an onOpened/onConfigured after cancellation closes its object.
++            pending.fail("Session ended");
++            pending.session.thenAccept(CameraCaptureSession::close);
++            pending.device.thenAccept(CameraDevice::close);
++            if (preview != null) preview.close();
++            reader.close();
++        }
++    }
++}
+diff --git a/app/src/main/res/values-pl/pong_camera.xml b/app/src/main/res/values-pl/pong_camera.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..d462af353c576e95eb3bd23ac1a9abd324e3e529
+--- /dev/null
++++ b/app/src/main/res/values-pl/pong_camera.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="pong_maximum_title">JPEG · %1$d × %2$d</string>
++    <string name="pong_maximum_summary">Zrób jedno zdjęcie w maksymalnej rozdzielczości bez lampy. Podgląd na chwilę się zatrzyma.</string>
++    <string name="pong_maximum_take">Zrób zdjęcie</string>
++    <string name="pong_maximum_error">Nie udało się zapisać zdjęcia w maksymalnej rozdzielczości.</string>
++    <string name="pong_maximum_unavailable">Maksymalna rozdzielczość jest niedostępna. Ustaw JPEG 4:3 bez zoomu, wyłącz lampę, efekty i ZSL.</string>
++</resources>
+diff --git a/app/src/main/res/values/pong_camera.xml b/app/src/main/res/values/pong_camera.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..9620ea49ed7ef8d23f1d25db9b32e78e76c3e3cf
+--- /dev/null
++++ b/app/src/main/res/values/pong_camera.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="pong_maximum_title">JPEG · %1$d × %2$d</string>
++    <string name="pong_maximum_summary">Capture one maximum-resolution photo without flash. The preview will pause briefly.</string>
++    <string name="pong_maximum_take">Take photo</string>
++    <string name="pong_maximum_error">Could not save the maximum-resolution photo.</string>
++    <string name="pong_maximum_unavailable">Maximum resolution unavailable. Use 4:3 JPEG at 1× on the selected lens. Turn off flash, effects and zero shutter lag.</string>
++</resources>

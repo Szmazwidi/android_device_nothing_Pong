@@ -1,0 +1,234 @@
+diff --git a/power-libperfmgr/libperfmgr/HintManager.cc b/power-libperfmgr/libperfmgr/HintManager.cc
+index 0acb168c891c70656d68e07c4231284495529485..70575d0af178e8c6ba3e1a2b5f10845b8e8bb3d9 100644
+--- a/power-libperfmgr/libperfmgr/HintManager.cc
++++ b/power-libperfmgr/libperfmgr/HintManager.cc
+@@ -134,6 +134,9 @@ void HintManager::EndHintStatus(const std::string &hint_type) {
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                         now - actions_.at(hint_type).status->start_time)
+                         .count());
++        // A cancelled interval has already been charged. Leave no elapsed
++        // time for DoHintStatus to collect on the next request.
++        actions_.at(hint_type).status->start_time = now;
+         actions_.at(hint_type).status->end_time = now;
+     }
+ }
+@@ -293,7 +296,12 @@ void HintManager::DumpToFd(int fd) {
+         }
+         GetAdpfProfileFromDoHint()->dumpToFd(fd);
+ 
+-        for (const auto &tag_profile : tag_profile_map_) {
++        std::unordered_map<std::string, std::shared_ptr<AdpfConfig>> tag_profiles;
++        {
++            std::lock_guard<std::mutex> lock(adpf_mutex_);
++            tag_profiles = tag_profile_map_;
++        }
++        for (const auto &tag_profile : tag_profiles) {
+             header = StringPrintf("---- Tagged ADPF Profile: %s ----\n", tag_profile.first.c_str());
+             if (!android::base::WriteStringToFd(header, fd)) {
+                 LOG(ERROR) << "Failed to dump fd: " << fd;
+@@ -1029,7 +1037,7 @@ std::vector<std::shared_ptr<AdpfConfig>> HintManager::ParseAdpfConfigs(
+             }
+         }
+ 
+-        if (uclampMaxEfficientBase.has_value() != uclampMaxEfficientBase.has_value()) {
++        if (uclampMaxEfficientBase.has_value() != uclampMaxEfficientOffset.has_value()) {
+             LOG(ERROR) << "Part of the power efficiency configuration is missing!";
+             adpfs_parsed.clear();
+             return adpfs_parsed;
+@@ -1060,6 +1068,7 @@ std::vector<std::shared_ptr<AdpfConfig>> HintManager::ParseAdpfConfigs(
+ 
+ // TODO(jimmyshiu@): Deprecated. Remove once all powerhint.json up-to-date.
+ std::shared_ptr<AdpfConfig> HintManager::GetAdpfProfileFromDoHint() const {
++    std::lock_guard<std::mutex> lock(adpf_mutex_);
+     if (adpfs_.empty())
+         return nullptr;
+     return adpfs_[adpf_index_];
+@@ -1067,6 +1076,7 @@ std::shared_ptr<AdpfConfig> HintManager::GetAdpfProfileFromDoHint() const {
+ 
+ // TODO(jimmyshiu@): Deprecated. Remove once all powerhint.json up-to-date.
+ bool HintManager::SetAdpfProfileFromDoHint(const std::string &profile_name) {
++    std::lock_guard<std::mutex> lock(adpf_mutex_);
+     for (std::size_t i = 0; i < adpfs_.size(); ++i) {
+         if (adpfs_[i]->mName == profile_name) {
+             if (adpf_index_ != i) {
+@@ -1086,16 +1096,18 @@ bool HintManager::IsAdpfSupported() const {
+ }
+ 
+ std::shared_ptr<AdpfConfig> HintManager::GetAdpfProfile(const std::string &tag) const {
++    std::lock_guard<std::mutex> lock(adpf_mutex_);
+     if (adpfs_.empty())
+         return nullptr;
+     if (tag_profile_map_.find(tag) == tag_profile_map_.end()) {
+         // TODO(jimmyshiu@): `return adpfs_[0]` once the GetAdpfProfileFromDoHint() retired.
+-        return GetAdpfProfileFromDoHint();
++        return adpfs_[adpf_index_];
+     }
+     return tag_profile_map_.at(tag);
+ }
+ 
+ bool HintManager::SetAdpfProfile(const std::string &tag, const std::string &profile) {
++    std::lock_guard<std::mutex> lock(adpf_mutex_);
+     if (tag_profile_map_.find(tag) == tag_profile_map_.end()) {
+         LOG(WARNING) << "SetAdpfProfile('" << tag << "', " << profile << ") Invalidate Tag!!!";
+         return false;
+@@ -1141,28 +1153,56 @@ void HintManager::OnNodeUpdate(const std::string &name,
+                 LOG(DEBUG) << "OnNodeUpdate:[" << name << "] failed to update '" << value << "'";
+                 return;
+             }
+-            auto &callback_list = tag_update_callback_list_[tag];
+-            for (const auto &callback : callback_list) {
+-                (*callback)(tag_profile_map_[tag]);
++            std::vector<std::shared_ptr<AdpfCallbackRegistration>> callbacks;
++            {
++                std::lock_guard<std::mutex> lock(adpf_mutex_);
++                callbacks = tag_update_callback_list_[tag];
++            }
++            for (const auto &registration : callbacks) {
++                std::lock_guard<std::mutex> lock(registration->mutex);
++                if (registration->active) {
++                    registration->callback(GetAdpfProfile(tag));
++                }
+             }
+         }
+     }
+ }
+ 
+ void HintManager::RegisterAdpfUpdateEvent(const std::string &tag, AdpfCallback *update_adpf_func) {
+-    tag_update_callback_list_[tag].push_back(update_adpf_func);
++    RegisterAdpfUpdateEvent(tag, update_adpf_func, false);
++}
++
++void HintManager::RegisterAdpfUpdateEvent(const std::string &tag, AdpfCallback *update_adpf_func,
++                                         bool notify_current_profile) {
++    if (!update_adpf_func) {
++        return;
++    }
++    auto registration = std::make_shared<AdpfCallbackRegistration>(update_adpf_func);
++    std::lock_guard<std::mutex> callback_lock(registration->mutex);
++    {
++        std::lock_guard<std::mutex> lock(adpf_mutex_);
++        tag_update_callback_list_[tag].push_back(registration);
++    }
++    if (notify_current_profile && registration->active) {
++        auto profile = GetAdpfProfile(tag);
++        if (profile) {
++            registration->callback(profile);
++        }
++    }
+ }
+ 
+ void HintManager::UnregisterAdpfUpdateEvent(const std::string &tag,
+                                             AdpfCallback *update_adpf_func) {
++    std::lock_guard<std::mutex> lock(adpf_mutex_);
+     auto &callback_list = tag_update_callback_list_[tag];
+     // Use std::find to locate the function object
+     auto it = std::find_if(
+             callback_list.begin(), callback_list.end(),
+-            [update_adpf_func](const std::function<void(const std::shared_ptr<AdpfConfig>)> *func) {
+-                return func == update_adpf_func;
++            [update_adpf_func](const std::shared_ptr<AdpfCallbackRegistration> &registration) {
++                return registration->identity == update_adpf_func;
+             });
+     if (it != callback_list.end()) {
++        (*it)->active = false;
+         // Erase the found function object
+         callback_list.erase(it);
+     }
+diff --git a/power-libperfmgr/libperfmgr/include/perfmgr/HintManager.h b/power-libperfmgr/libperfmgr/include/perfmgr/HintManager.h
+index f1159ac1ac443521b6c98118196e8de0eaa3e955..784f886f91e94d5272bb2c0e02252b3200d49fe1 100644
+--- a/power-libperfmgr/libperfmgr/include/perfmgr/HintManager.h
++++ b/power-libperfmgr/libperfmgr/include/perfmgr/HintManager.h
+@@ -150,6 +150,8 @@ class HintManager {
+ 
+     typedef std::function<void(std::shared_ptr<AdpfConfig>)> AdpfCallback;
+     void RegisterAdpfUpdateEvent(const std::string &tag, AdpfCallback *update_adpf_func);
++    void RegisterAdpfUpdateEvent(const std::string &tag, AdpfCallback *update_adpf_func,
++                                bool notify_current_profile);
+     void UnregisterAdpfUpdateEvent(const std::string &tag, AdpfCallback *update_adpf_func);
+ 
+     std::optional<std::string> gpu_sysfs_config_path() const;
+@@ -211,6 +213,7 @@ class HintManager {
+     sp<NodeLooperThread> nm_;
+     std::unordered_map<std::string, Hint> actions_;
+     std::vector<std::shared_ptr<AdpfConfig>> adpfs_;
++    mutable std::mutex adpf_mutex_;
+     // TODO(jimmyshiu@): Need to be removed once all powerhint.json up-to-date.
+     std::unordered_map<std::string, std::shared_ptr<AdpfConfig>> tag_profile_map_;
+     uint32_t adpf_index_;
+@@ -221,7 +224,17 @@ class HintManager {
+     void OnNodeUpdate(const std::string &name, const std::vector<std::string> &paths,
+                       const std::string &value);
+     // set ADPF config by hint name.
+-    std::unordered_map<std::string, std::vector<AdpfCallback *>> tag_update_callback_list_;
++    struct AdpfCallbackRegistration {
++        explicit AdpfCallbackRegistration(AdpfCallback *source)
++            : identity(source), callback(*source) {}
++
++        AdpfCallback *const identity;
++        const AdpfCallback callback;
++        std::mutex mutex;
++        std::atomic<bool> active{true};
++    };
++    std::unordered_map<std::string, std::vector<std::shared_ptr<AdpfCallbackRegistration>>>
++            tag_update_callback_list_;
+     // Other configurations
+     OtherConfigs other_configs_;
+ };
+diff --git a/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc b/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
+index 1a10d4ec41fa07f0ef0296cbb5640f8b7fcefeb2..5522dadb7bcf2fc70b1233ed7d049a6d7486665b 100644
+--- a/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
++++ b/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
+@@ -550,6 +550,32 @@ TEST_F(HintManagerTest, HintStatsTest) {
+     VERIFY_STATS(launch_stats, 2, 500, 600);
+ }
+ 
++TEST(HintManagerDurationTest, CancelledDurationIsNotChargedOnRestart) {
++    // No sysfs or property writes are needed for duration accounting.
++    struct LocalManager : HintManager {
++        using HintManager::InitHintStatus;
++    };
++    sp<NodeLooperThread> looper = new NodeLooperThread(std::vector<std::unique_ptr<Node>>{});
++    std::unordered_map<std::string, Hint> hints;
++    hints.try_emplace("INTERACTION");
++    std::unique_ptr<HintManager> hm(new HintManager(looper, hints, {}, {}, {}));
++    ASSERT_TRUE(LocalManager::InitHintStatus(hm));
++    ASSERT_TRUE(hm->Start());
++    ASSERT_TRUE(hm->DoHint("INTERACTION", 0ms));
++    std::this_thread::sleep_for(kSLEEP_TOLERANCE_MS);
++    ASSERT_TRUE(hm->EndHint("INTERACTION"));
++    const auto first = hm->GetHintStats("INTERACTION");
++    ASSERT_GT(first.duration_ms, 0u);
++    ASSERT_TRUE(hm->EndHint("INTERACTION"));
++    EXPECT_EQ(first.duration_ms, hm->GetHintStats("INTERACTION").duration_ms);
++
++    ASSERT_TRUE(hm->DoHint("INTERACTION", 0ms));
++    const auto restarted = hm->GetHintStats("INTERACTION");
++    EXPECT_EQ(first.count + 1, restarted.count);
++    EXPECT_EQ(first.duration_ms, restarted.duration_ms);
++    ASSERT_TRUE(hm->EndHint("INTERACTION"));
++}
++
+ // Test parsing nodes
+ TEST_F(HintManagerTest, ParseNodesTest) {
+     std::vector<std::unique_ptr<Node>> nodes = HintManager::ParseNodes(json_doc_);
+@@ -959,6 +985,20 @@ TEST_F(HintManagerTest, ParseAdpfConfigsTest) {
+     EXPECT_FALSE(adpfs[1]->mHighRampupMult.has_value());
+ }
+ 
++TEST_F(HintManagerTest, ParseAdpfConfigsRequiresBothEfficiencyLimits) {
++    const std::string doc(kJSON_ADPF);
++    const auto pos = doc.find("\"Name\": \"ADPF_DEFAULT\"");
++    ASSERT_NE(std::string::npos, pos);
++    const std::string base = "\"UclampMax_EfficientBase\": 512,";
++    const std::string offset = "\"UclampMax_EfficientOffset\": 0,";
++    EXPECT_TRUE(HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, base)).empty());
++    EXPECT_TRUE(HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, offset)).empty());
++    const auto profiles = HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, base + offset));
++    ASSERT_EQ(3u, profiles.size());
++    EXPECT_THAT(profiles[0]->mUclampMaxEfficientBase, Optional(512));
++    EXPECT_THAT(profiles[0]->mUclampMaxEfficientOffset, Optional(0));
++}
++
+ // Test parsing adpf configs with duplicate name
+ TEST_F(HintManagerTest, ParseAdpfConfigsDuplicateNameTest) {
+     std::string json_doc = std::string(kJSON_ADPF);

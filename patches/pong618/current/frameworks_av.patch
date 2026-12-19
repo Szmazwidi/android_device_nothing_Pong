@@ -1,0 +1,389 @@
+diff --git a/media/libstagefright/MPEG4Writer.cpp b/media/libstagefright/MPEG4Writer.cpp
+index a8ac7eafcb7feb662eb96cc3077ad47077ea97ac..6d91d3d78c2758a28c7d117b7d0f51d35e5293fc 100644
+--- a/media/libstagefright/MPEG4Writer.cpp
++++ b/media/libstagefright/MPEG4Writer.cpp
+@@ -4872,7 +4872,8 @@ void MPEG4Writer::Track::writeMdcvAndClliBoxes() {
+     mOwner->writeInt16(whitePointX);
+     mOwner->writeInt16(whitePointY);
+     mOwner->writeInt32(maxDisplayMasteringLuminance * 10000);
+-    mOwner->writeInt32(minDisplayMasteringLuminance * 10000);
++    // HDRStaticInfo Type 1 already stores the minimum in 0.0001 cd/m^2, as does mdcv.
++    mOwner->writeInt32(minDisplayMasteringLuminance);
+     mOwner->endBox();  // mdcv.
+ 
+     mOwner->beginBox("clli");
+diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
+index ccd7790619e779d7e3310cad2cdf0a8022095e3f..12a4dec4dd9180e26da8e81318d3f4d2002a5226 100644
+--- a/media/libstagefright/MediaCodec.cpp
++++ b/media/libstagefright/MediaCodec.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include <C2Buffer.h>
+ 
++#include "include/HevcUtils.h"
+ #include "include/SoftwareRenderer.h"
+ 
+ #include <android_media_codec.h>
+@@ -6650,12 +6651,86 @@ void MediaCodec::onMessageReceived(const sp<AMessage> &msg) {
+     }
+ }
+ 
++// An input surface can supply its own dataspace after the QTI encoder
++// was configured. Publish the coded aspects before handing them to the
++// muxer. Only reconcile combinations observed with this component.
++static void reconcileQtiHevcRange(const sp<AMessage> &format, const sp<AMessage> &input,
++                                  bool surface) {
++    int32_t range, standard, transfer;
++    sp<ABuffer> csd;
++    if (!format->findInt32(KEY_COLOR_RANGE, &range)
++            || !format->findInt32(KEY_COLOR_STANDARD, &standard)
++            || !format->findInt32(KEY_COLOR_TRANSFER, &transfer)
++            || transfer != ColorUtils::kColorTransferSMPTE_170M
++            || !format->findBuffer("csd-0", &csd) || !csd || csd->size() > 4096) {
++        return;
++    }
++
++    const bool limited601 = standard == ColorUtils::kColorStandardBT601_625
++            && range == ColorUtils::kColorRangeLimited;
++    if (!limited601) {
++        // For the reverse mismatch require agreement between the configured
++        // surface input and the SPS. Never infer the input from the output.
++        int32_t profile, inRange, inStandard, inTransfer;
++        const bool full601 = standard == ColorUtils::kColorStandardBT601_625
++                && range == ColorUtils::kColorRangeFull;
++        const bool limited709 = standard == ColorUtils::kColorStandardBT709
++                && range == ColorUtils::kColorRangeLimited;
++        if ((!full601 && !limited709) || !surface || !input || input == format
++                || !format->findInt32(KEY_PROFILE, &profile) || profile != HEVCProfileMain
++                || !input->findInt32(KEY_COLOR_RANGE, &inRange)
++                || inRange != ColorUtils::kColorRangeLimited
++                || !input->findInt32(KEY_COLOR_STANDARD, &inStandard)
++                || inStandard != ColorUtils::kColorStandardBT601_625
++                || !input->findInt32(KEY_COLOR_TRANSFER, &inTransfer) || inTransfer != transfer) {
++            return;
++        }
++    }
++
++    // Only the single-layer Annex B configuration seen on this encoder.
++    // Leave missing, ambiguous or different parameter sets alone.
++    const uint8_t *data = csd->data();
++    size_t size = csd->size();
++    HevcParameterSets sets;
++    for (int type : {kHevcNalUnitTypeVps, kHevcNalUnitTypeSps, kHevcNalUnitTypePps}) {
++        const uint8_t *nal;
++        size_t length;
++        if (size < 6 || getNextNALUnit(&data, &size, &nal, &length, true) != OK
++                || length < 3 || nal[0] != (type << 1) || nal[1] != 1
++                || sets.addNalUnit(nal, length) != OK) {
++            return;
++        }
++    }
++    uint32_t luma, chroma, primaries, characteristics, matrix, full;
++    if (size == 0 && sets.findParam32(kBitDepthLumaMinus8, &luma) && luma == 0
++            && sets.findParam32(kBitDepthChromaMinus8, &chroma) && chroma == 0
++            && sets.findParam32(kColourPrimaries, &primaries) && primaries == 5
++            && sets.findParam32(kMatrixCoeffs, &matrix) && matrix == 5
++            && sets.findParam32(kTransferCharacteristics, &characteristics)
++            && (characteristics == 0 || characteristics == 6)
++            && sets.findParam32(kVideoFullRangeFlag, &full)) {
++        if (limited601 && full == 1) {
++            format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeFull);
++        } else if (!limited601 && full == 0 && characteristics == 6) {
++            if (range == ColorUtils::kColorRangeFull) {
++                format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeLimited);
++            } else {
++                format->setInt32(KEY_COLOR_STANDARD, ColorUtils::kColorStandardBT601_625);
++            }
++        }
++    }
++}
++
+ // always called from the looper thread
+ void MediaCodec::handleOutputFormatChangeIfNeeded(const sp<MediaCodecBuffer> &buffer) {
+     sp<AMessage> format = buffer->format();
+     if (mOutputFormat == format) {
+         return;
+     }
++    if ((mFlags & kFlagIsEncoder) && !(mFlags & kFlagIsSecure)
++            && !strcmp(mComponentName.c_str(), "c2.qti.hevc.encoder")) {
++        reconcileQtiHevcRange(format, mInputFormat, mHaveInputSurface);
++    }
+     if (mFlags & kFlagUseBlockModel) {
+         sp<AMessage> diff1 = mOutputFormat->changesFrom(format);
+         sp<AMessage> diff2 = format->changesFrom(mOutputFormat);
+diff --git a/services/camera/libcameraservice/Android.bp b/services/camera/libcameraservice/Android.bp
+index 362a390b8f8d819a63d34e5c663e9080103fb15d..8c2198f4b18249836c8c699d38e8d51bf151468b 100644
+--- a/services/camera/libcameraservice/Android.bp
++++ b/services/camera/libcameraservice/Android.bp
+@@ -243,7 +243,23 @@ cc_library {
+         "-Wextra",
+         "-Werror",
+         "-Wno-ignored-qualifiers",
+-    ],
++    ] + select(soong_config_variable("camera", "package_name"), {
++        "com.nothing.device.package_name": ["-DCAMERA_PACKAGE_NAME=\"com.nothing.device.package_name\""],
++        default: [],
++    }) + select((
++        soong_config_variable("libcameraservice", "ext_lib"),
++        soong_config_variable("pong_camera", "torch_618"),
++    ), {
++        ("//device/nothing/Pong:libcameraservice_extension.Pong", true): ["-DPONG_HIDL_TORCH_618"],
++        (default, default): [],
++    }),
++    whole_static_libs: select((
++        soong_config_variable("libcameraservice", "ext_lib"),
++        soong_config_variable("pong_camera", "torch_618"),
++    ), {
++        ("//device/nothing/Pong:libcameraservice_extension.Pong", true): ["//device/nothing/Pong:libcameraservice_extension.Pong"],
++        (default, default): [],
++    }),
+ }
+ 
+ cc_library_static {
+diff --git a/services/camera/libcameraservice/common/Camera2ClientBase.cpp b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
+index 9f8e03c9e74c5bfca20894a0de9daffe3e9d5408..8eb793da58f55d306d6bb49257c99c90fa6d7f79 100644
+--- a/services/camera/libcameraservice/common/Camera2ClientBase.cpp
++++ b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
+@@ -155,6 +155,12 @@ status_t Camera2ClientBase<TClientBase>::initializeImpl(TProviderPtr providerPtr
+         return res;
+     }
+ 
++#ifdef CAMERA_PACKAGE_NAME
++    // A shared device has no single owner. Never attribute all clients to the last opener.
++    if (!TClientBase::mSharedMode) {
++        mDevice->setSessionPackageName(TClientBase::getPackageName());
++    }
++#endif
+     res = mDevice->initialize(providerPtr, monitorTags);
+     if (res != OK) {
+         ALOGE("%s: Camera %s: unable to initialize device: %s (%d)",
+diff --git a/services/camera/libcameraservice/common/CameraDeviceBase.h b/services/camera/libcameraservice/common/CameraDeviceBase.h
+index 4dcd2d59e7c29edc22f483f7b1df7026f0490b2b..97cdb6aeb6ffab55ae906b96bbefcce607524719 100644
+--- a/services/camera/libcameraservice/common/CameraDeviceBase.h
++++ b/services/camera/libcameraservice/common/CameraDeviceBase.h
+@@ -89,7 +89,16 @@ typedef std::unordered_map<int, SurfaceTransformMap> TransformationMap;
+  * camera HAL device versions >= 2.
+  */
+ class CameraDeviceBase : public virtual FrameProducer {
++  private:
++    std::string mSessionPackageName;
++
++  protected:
++    const std::string& getSessionPackageName() const { return mSessionPackageName; }
++
+   public:
++    // Set once on an exclusive device, before initialize() starts any workers.
++    void setSessionPackageName(const std::string& name) { mSessionPackageName = name; }
++
+     virtual ~CameraDeviceBase();
+ 
+     virtual IPCTransport getTransportType() const = 0;
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index cfa8e6d8dfabba2df673459d27ce7b9e2213f47d..9425fd837c6837e7f7ad130e46c13fb3da93cb94 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -2861,8 +2861,13 @@ status_t CameraProviderManager::ProviderInfo::dump(int fd, const Vector<String16
+             }
+         }
+ 
+-        dprintf(fd, "== Camera HAL device %s (v%d.%d) dumpState: ==\n", device->mName.c_str(),
+-                device->mVersion.get_major(), device->mVersion.get_minor());
++        // A dump client can disconnect while we print the static metadata.
++        // Do not hand an already broken pipe to a provider that may take SIGPIPE.
++        if (dprintf(fd, "== Camera HAL device %s (v%d.%d) dumpState: ==\n",
++                    device->mName.c_str(), device->mVersion.get_major(),
++                    device->mVersion.get_minor()) < 0) {
++            return -EIO;
++        }
+         res = device->dumpState(fd);
+         if (res != OK) {
+             dprintf(fd, "   <Error dumping device %s state: %s (%d)>\n",
+diff --git a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+index 790c580154a583430f648e3a0d37f0acbc1a1b88..00cd59f7cbb719be575099cb2b548941dff65a5e 100644
+--- a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
++++ b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+@@ -14,6 +14,9 @@
+  * limitations under the License.
+  */
+ #include "HidlProviderInfo.h"
++#ifdef PONG_HIDL_TORCH_618
++#include "common/CameraProviderExtension.h"
++#endif
+ #include "common/HalConversionsTemplated.h"
+ #include "common/CameraProviderInfoTemplated.h"
+ 
+@@ -51,6 +54,46 @@ namespace flags = com::android::internal::camera::flags;
+ using hardware::camera::provider::V2_5::DeviceState;
+ using hardware::ICameraService;
+ 
++#ifdef PONG_HIDL_TORCH_618
++namespace {
++// The board extension controls only the rear flash pair. The provider owns
++// the gate. Never route a front, external or secondary camera to these LEDs.
++bool usePongTorch(const std::string& id, bool flash) {
++    return flash && id == "0" && supportsTorchStrengthControlExt();
++}
++
++status_t setPongTorch(const sp<hardware::camera::device::V3_2::ICameraDevice>& device,
++        bool enabled, int32_t level, int32_t& current) {
++    using hardware::camera::common::V1_0::TorchMode;
++    if (device == nullptr) return DEAD_OBJECT;
++    if (enabled && (level < 1 || level > getTorchMaxStrengthLevelExt())) return BAD_VALUE;
++
++    auto gate = [&](bool on) -> status_t {
++        auto result = device->setTorchMode(on ? TorchMode::ON : TorchMode::OFF);
++        if (!result.isOk()) return DEAD_OBJECT;
++        return HidlProviderInfo::mapToStatusT(static_cast<Status>(result));
++    };
++    status_t status = gate(enabled);
++    if (status != OK) return status;
++    status = setTorchStrengthLevelCheckedExt(level, enabled);
++    if (status != OK) {
++        if (enabled) {
++            status_t off = gate(false);
++            if (off == OK) {
++                (void)setTorchStrengthLevelCheckedExt(getTorchDefaultStrengthLevelExt(), false);
++                current = getTorchDefaultStrengthLevelExt();
++            } else {
++                ALOGE("Unable to turn off torch after programming failure: %d", off);
++            }
++        }
++        return status;
++    }
++    current = enabled ? level : getTorchDefaultStrengthLevelExt();
++    return OK;
++}
++} // namespace
++#endif
++
+ status_t HidlProviderInfo::mapToStatusT(const Status& s)  {
+     switch(s) {
+         case Status::OK:
+@@ -711,6 +754,20 @@ HidlProviderInfo::HidlDeviceInfo3::HidlDeviceInfo3(
+         mHasFlashUnit = true;
+         // Fix up flash strength tags for devices without these keys.
+         res = fixupTorchStrengthTags();
++#ifdef PONG_HIDL_TORCH_618
++        if (res == OK && usePongTorch(mId, mHasFlashUnit)) {
++            // Publish the pair atomically. Manual capture flash is a separate capability.
++            const int32_t normal = getTorchDefaultStrengthLevelExt();
++            const int32_t maximum = getTorchMaxStrengthLevelExt();
++            CameraMetadata updated(mCameraCharacteristics);
++            res = updated.isEmpty() ? NO_MEMORY :
++                    updated.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &maximum, 1);
++            if (res == OK) {
++                res = updated.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL, &normal, 1);
++            }
++            if (res == OK) mCameraCharacteristics.swap(updated);
++        }
++#endif
+         if (OK != res) {
+             ALOGE("%s: Unable to add default ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL and"
+                     "ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL tags: %s (%d)", __FUNCTION__,
+@@ -836,17 +893,44 @@ HidlProviderInfo::HidlDeviceInfo3::HidlDeviceInfo3(
+ status_t HidlProviderInfo::HidlDeviceInfo3::setTorchMode(bool enabled) {
+     using hardware::camera::common::V1_0::TorchMode;
+     const sp<hardware::camera::device::V3_2::ICameraDevice> interface = startDeviceInterface();
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        return setPongTorch(interface, enabled, getTorchDefaultStrengthLevelExt(),
++                mTorchStrengthLevel);
++    }
++#endif
+     Status s = interface->setTorchMode(enabled ? TorchMode::ON : TorchMode::OFF);
+     return mapToStatusT(s);
+ }
+ 
+ status_t HidlProviderInfo::HidlDeviceInfo3::turnOnTorchWithStrengthLevel(
+-        int32_t /*torchStrengthLevel*/) {
++        int32_t torchStrengthLevel) {
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        if (torchStrengthLevel < 1 || torchStrengthLevel > mTorchMaximumStrengthLevel) {
++            return BAD_VALUE;
++        }
++        return setPongTorch(startDeviceInterface(), true, torchStrengthLevel, mTorchStrengthLevel);
++    }
++#else
++    (void)torchStrengthLevel;
++#endif
+     ALOGE("%s HIDL does not support turning on torch with variable strength", __FUNCTION__);
+     return INVALID_OPERATION;
+ }
+ 
+-status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t * /*torchStrength*/) {
++status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t* torchStrength) {
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        if (torchStrength == nullptr) return BAD_VALUE;
++        const int32_t value = getTorchStrengthLevelExt();
++        if (value < 0) return value;
++        *torchStrength = value;
++        return OK;
++    }
++#else
++    (void)torchStrength;
++#endif
+     ALOGE("%s HIDL does not support variable torch strength level", __FUNCTION__);
+     return INVALID_OPERATION;
+ }
+diff --git a/services/camera/libcameraservice/device3/Camera3Device.cpp b/services/camera/libcameraservice/device3/Camera3Device.cpp
+index ca159874fb960c7254e3a31d222f2bf7ff9c2ea7..d4b96bf0a276cd98e557e3795273f36d7eb1579b 100644
+--- a/services/camera/libcameraservice/device3/Camera3Device.cpp
++++ b/services/camera/libcameraservice/device3/Camera3Device.cpp
+@@ -2739,9 +2739,33 @@ status_t Camera3Device::configureStreamsLocked(int operatingMode,
+     // is not enabled but the HAL supports session specific hal buffer manager).
+ 
+     int64_t logId = mCameraServiceProxyWrapper->getCurrentLogIdForCamera(mId);
+-    const camera_metadata_t *sessionBuffer = sessionParams.getAndLock();
++    const CameraMetadata* halParams = &sessionParams;
++#ifdef CAMERA_PACKAGE_NAME
++    // Only the HAL copy carries the owner. Do not mutate the caller's parameters
++    // or feed the tag back into the request thread's session-change detection.
++    CameraMetadata taggedParams;
++    const auto& packageName = getSessionPackageName();
++    if (!packageName.empty() && mVendorTagId != CAMERA_METADATA_INVALID_VENDOR_ID &&
++            sessionParams.getVendorId() == mVendorTagId) {
++        auto cache = VendorTagDescriptorCache::getGlobalVendorTagCache();
++        sp<VendorTagDescriptor> tags;
++        uint32_t tag;
++        if (cache != nullptr && cache->getVendorTagDescriptor(mVendorTagId, &tags) == OK &&
++                tags != nullptr &&
++                CameraMetadata::getTagFromName(CAMERA_PACKAGE_NAME, tags.get(), &tag) == OK &&
++                tags->getTagType(tag) == TYPE_BYTE) {
++            taggedParams = sessionParams;
++            if (taggedParams.update(tag, String8(packageName.c_str())) == OK) {
++                halParams = &taggedParams;
++            } else {
++                ALOGW("%s: Failed to add %s", __FUNCTION__, CAMERA_PACKAGE_NAME);
++            }
++        }
++    }
++#endif
++    const camera_metadata_t *sessionBuffer = halParams->getAndLock();
+     res = mInterface->configureStreams(sessionBuffer, &config, bufferSizes, logId);
+-    sessionParams.unlock(sessionBuffer);
++    halParams->unlock(sessionBuffer);
+ 
+     if (res == BAD_VALUE) {
+         // HAL rejected this set of streams as unsupported, clean up config
+diff --git a/services/camera/libcameraservice/common/CameraProviderExtension.h b/services/camera/libcameraservice/common/CameraProviderExtension.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c5512bc413967130235b6121789d87e42b9dedb
+--- /dev/null
++++ b/services/camera/libcameraservice/common/CameraProviderExtension.h
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++
++#include <stdint.h>
++
++// Static board extension. Only the checked operation is used by the HIDL adapter.
++bool supportsTorchStrengthControlExt();
++bool supportsSetTorchModeExt();
++int32_t getTorchMaxStrengthLevelExt();
++int32_t getTorchDefaultStrengthLevelExt();
++int32_t getTorchStrengthLevelExt();
++int32_t setTorchStrengthLevelCheckedExt(int32_t level, bool enabled);
++void setTorchStrengthLevelExt(int32_t level, bool enabled);
++void setTorchModeExt(bool enabled);

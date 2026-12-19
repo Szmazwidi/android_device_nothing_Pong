@@ -1,0 +1,188 @@
+diff --git a/libs/gui/BLASTBufferQueue.cpp b/libs/gui/BLASTBufferQueue.cpp
+index 8000691fa3432a582d0467c38820d31ed1696ade..ab86c74220d777b1e6294c87b8daa4af3bc02af6 100644
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -20,6 +20,7 @@
+ #define ATRACE_TAG ATRACE_TAG_GRAPHICS
+ //#define LOG_NDEBUG 0
+ 
++#include <array>
+ #include <atomic>
+ 
+ #include <com_android_graphics_libgui_flags.h>
+@@ -1246,6 +1247,38 @@ private:
+     std::shared_ptr<BufferReleaseReader> mBufferReleaseReader;
+ };
+ 
++namespace {
++// An interrupt can mean a release on another thread, a resize, or just a
++// change in queue policy. A wait only counts in the first case. Compare
++// identities under the queue lock without retaining a slot or a fence.
++class AcquiredFrameSnapshot {
++public:
++    explicit AcquiredFrameSnapshot(const BufferQueueDefs::SlotsType& slots) {
++        for (size_t i = 0; i < slots.size() && i < mFrames.size(); ++i) {
++            const auto& slot = slots[i];
++            if (slot.mBufferState.isAcquired() && !slot.mBufferState.isShared()) {
++                mFrames[i] = slot.mFrameNumber;
++            }
++        }
++    }
++
++    bool hasReleasedFrame(const BufferQueueDefs::SlotsType& slots) const {
++        for (size_t i = 0; i < slots.size() && i < mFrames.size(); ++i) {
++            const auto& slot = slots[i];
++            if (mFrames[i] != 0 && mFrames[i] == slot.mFrameNumber &&
++                slot.mBufferState.isFree() && !slot.mBufferState.isShared() &&
++                slot.mGraphicBuffer != nullptr) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++private:
++    std::array<uint64_t, BufferQueueDefs::NUM_BUFFER_SLOTS> mFrames{};
++};
++} // namespace
++
+ // Extends the BufferQueueProducer to create a wrapper around the listener so the listener calls
+ // can be non-blocking when the producer is in the client process.
+ class BBQBufferQueueProducer : public BufferQueueProducer {
+@@ -1307,6 +1340,7 @@ public:
+         // BufferQueue has already checked if we have a free buffer. If there's an unread interrupt,
+         // we want to ignore it. This must be done before unlocking the BufferQueue lock to ensure
+         // we don't miss an interrupt.
++        const AcquiredFrameSnapshot acquired(slotsLocked());
+         mBufferReleaseReader->clearInterrupts();
+         UnlockGuard unlockGuard{bufferQueueLock};
+ 
+@@ -1317,9 +1351,13 @@ public:
+                 mBufferReleaseReader->readBlocking(id, fence, maxAcquiredBufferCount, timeout);
+         if (status == TIMED_OUT) {
+             return TIMED_OUT;
++        } else if (status == WOULD_BLOCK) {
++            // Another reader can consume the release and wake us via eventfd.
++            // Recheck the slots before promoting BBQ. Drop this lock before
++            // invoking any callback or taking the BLAST mutex.
++            std::lock_guard lock(*bufferQueueLock.mutex());
++            if (!acquired.hasReleasedFrame(slotsLocked())) return OK;
+         } else if (status != OK) {
+-            // Waiting was interrupted or an error occurred. BufferQueueProducer will check if we
+-            // have a free buffer and call this method again if not.
+             return OK;
+         }
+ 
+@@ -1328,7 +1366,10 @@ public:
+             return OK;
+         }
+ 
+-        bbq->releaseBufferCallback(id, fence, maxAcquiredBufferCount);
++        // Only a successful channel read owns a release and its fence.
++        if (status == OK) {
++            bbq->releaseBufferCallback(id, fence, maxAcquiredBufferCount);
++        }
+         const nsecs_t durationNanos = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - startTime)
+                                               .count();
+diff --git a/libs/gui/include/gui/BufferQueueProducer.h b/libs/gui/include/gui/BufferQueueProducer.h
+index e0a7e6d233c3bfc29f526d30585fa1b56475a0c1..61f0c83763a0397f4506db0f23274ba4ec347e25 100644
+--- a/libs/gui/include/gui/BufferQueueProducer.h
++++ b/libs/gui/include/gui/BufferQueueProducer.h
+@@ -229,6 +229,9 @@ protected:
+     // total maximum buffer count for the buffer queue (dequeued AND acquired)
+     status_t setMaxDequeuedBufferCount(int maxDequeuedBuffers, int* maxBufferCount);
+ 
++    // Only inspect these slots while holding the BufferQueue lock.
++    const BufferQueueDefs::SlotsType& slotsLocked() const { return mSlots; }
++
+     // Wait until a buffer has been released. The method may spuriously return OK when no buffer has
+     // been released. The BufferQueue mutex is passed in the locked state. It must be unlocked
+     // before waiting for a release and locked before returning.
+diff --git a/libs/ui/Android.bp b/libs/ui/Android.bp
+index b2ba9ae5cdc2a550c83baf8752f28efa8e066508..e05fa0dd6c1acc947bb6d45c77cba846aae1c410 100644
+--- a/libs/ui/Android.bp
++++ b/libs/ui/Android.bp
+@@ -122,6 +122,16 @@ cc_library_static {
+ 
+ }
+ 
++// Only the vendor variant consumes this optional source group.
++filegroup {
++    name: "libui_legacy_mapper_srcs",
++    visibility: ["//visibility:private"],
++    srcs: select(soong_config_variable("libui", "legacy_mapper_lock"), {
++        true: ["LegacyMapper.cpp"],
++        default: [],
++    }),
++}
++
+ cc_library_shared {
+     name: "libui",
+     vendor_available: true,
+@@ -227,6 +237,7 @@ cc_library_shared {
+     target: {
+         vendor: {
+             cflags: ["-DLIBUI_IN_VNDK"],
++            srcs: [":libui_legacy_mapper_srcs"],
+             exclude_srcs: [
+             ],
+             exclude_header_libs: [
+diff --git a/libs/ui/LegacyMapper.cpp b/libs/ui/LegacyMapper.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f9bd6f6781e59bcd55a03dd231c3176361b3195b
+--- /dev/null
++++ b/libs/ui/LegacyMapper.cpp
+@@ -0,0 +1,52 @@
++/*
++ * Copyright (C) 2024 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted from hardware/lineage/compat/libui/GraphicBufferMapper.cpp.
++ * Keep the legacy calling convention in vendor libui only. Use
++ * LockResult for optional outputs and propagate a failed fence wait.
++ */
++
++#include <cerrno>
++#include <cstdint>
++#include <sync/sync.h>
++#include <ui/GraphicBufferMapper.h>
++#include <utils/Errors.h>
++
++#ifndef LIBUI_IN_VNDK
++#error "Legacy mapper entry points are restricted to vendor libui"
++#endif
++
++namespace android {
++
++// Keep the modern class declaration identical in every translation unit.
++extern "C" status_t legacyMapperLock(GraphicBufferMapper*, buffer_handle_t, uint32_t,
++                                     const Rect&, void**, int32_t*, int32_t*)
++        __asm__("_ZN7android19GraphicBufferMapper4lockEPK13native_handlejRKNS_4RectEPPvPiS9_");
++extern "C" status_t legacyMapperUnlock(GraphicBufferMapper*, buffer_handle_t)
++        __asm__("_ZN7android19GraphicBufferMapper6unlockEPK13native_handle");
++
++status_t legacyMapperLock(GraphicBufferMapper* mapper, buffer_handle_t handle, uint32_t usage,
++                          const Rect& bounds, void** address, int32_t* bytesPerPixel,
++                          int32_t* bytesPerStride) {
++    if (!address) return BAD_VALUE;
++    auto result = mapper->lock(handle, static_cast<int64_t>(usage), bounds);
++    if (!result.has_value()) return result.asStatus();
++
++    const auto& locked = result.value();
++    *address = locked.address;
++    if (bytesPerPixel) *bytesPerPixel = locked.bytesPerPixel;
++    if (bytesPerStride) *bytesPerStride = locked.bytesPerStride;
++    return OK;
++}
++
++status_t legacyMapperUnlock(GraphicBufferMapper* mapper, buffer_handle_t handle) {
++    base::unique_fd fence;
++    status_t status = mapper->unlock(handle, &fence);
++    if (status != OK) return status;
++    if (fence.get() >= 0 && sync_wait(fence.get(), -1) < 0) return -errno;
++    return OK;
++}
++
++} // namespace android

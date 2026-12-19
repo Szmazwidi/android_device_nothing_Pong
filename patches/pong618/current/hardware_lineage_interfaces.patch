@@ -1,0 +1,800 @@
+diff --git a/health/aidl/default/ChargingControl.cpp b/health/aidl/default/ChargingControl.cpp
+index 68653763483ebecf45fb3767c6ca7c3ace6fa9cf..6ccb16f2850b575691a42cd7558ddd5afa64c101 100644
+--- a/health/aidl/default/ChargingControl.cpp
++++ b/health/aidl/default/ChargingControl.cpp
+@@ -10,6 +10,7 @@
+ #include <android-base/logging.h>
+ #include <android-base/strings.h>
+ #include <fstream>
++#include <unistd.h>
+ 
+ #define LOG_TAG "vendor.lineage.health-service.default"
+ 
+@@ -274,10 +275,19 @@ ndk::ScopedAStatus ChargingControl::getSupportedMode(int* _aidl_return) {
+ #endif
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_TOGGLE
+-    *_aidl_return = mChargingEnabledNode->supported_mode.value_or(mode);
+-#else
+-    *_aidl_return = mode;
++    mode = mChargingEnabledNode->supported_mode.value_or(mode);
++#ifdef HEALTH_CHARGING_CONTROL_CHARGING_PATH
++    // A configured sysfs path is not a guarantee that the running kernel provides it.
++    if (access(mChargingEnabledNode->path.c_str(), R_OK | W_OK) != 0) {
++        mode &= ~static_cast<int>(ChargingControlSupportedMode::TOGGLE);
++        if (!(mode & (static_cast<int>(ChargingControlSupportedMode::LIMIT) |
++                      static_cast<int>(ChargingControlSupportedMode::DEADLINE)))) {
++            mode &= ~static_cast<int>(ChargingControlSupportedMode::BYPASS);
++        }
++    }
+ #endif
++#endif
++    *_aidl_return = mode;
+ 
+     return ndk::ScopedAStatus::ok();
+ }
+@@ -287,10 +297,14 @@ binder_status_t ChargingControl::dump(int fd, const char** /* args */, uint32_t
+     getSupportedMode(&supportedMode);
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_TOGGLE
+-    bool isChargingEnabled;
+-    getChargingEnabled(&isChargingEnabled);
++    bool isChargingEnabled = false;
++    const auto status = getChargingEnabled(&isChargingEnabled);
+     dprintf(fd, "Charging control node selected: %s\n", mChargingEnabledNode->path.c_str());
+-    dprintf(fd, "Charging enabled: %s\n", isChargingEnabled ? "true" : "false");
++    if (status.isOk()) {
++        dprintf(fd, "Charging enabled: %s\n", isChargingEnabled ? "true" : "false");
++    } else {
++        dprintf(fd, "Charging enabled: unavailable\n");
++    }
+ #endif
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_DEADLINE
+diff --git a/power-libperfmgr/Android.bp b/power-libperfmgr/Android.bp
+index af0b3731703ff421266c24a05981072ade57164a..8dca02971bcee809958b659db5160dbe0060790b 100644
+--- a/power-libperfmgr/Android.bp
++++ b/power-libperfmgr/Android.bp
+@@ -30,6 +30,7 @@ cc_binary {
+         "libbinder_ndk",
+         "libcutils",
+         "libdl",
++        "libjsoncpp",
+         "liblog",
+         "libperfmgr",
+         "libprocessgroup",
+diff --git a/power-libperfmgr/aidl/BackgroundWorker.cpp b/power-libperfmgr/aidl/BackgroundWorker.cpp
+index 7e86f70ffe0b324518543ababf74f9ae94caca49..12740b1b6cce3448ef9b3349fc9780aef3fa875f 100644
+--- a/power-libperfmgr/aidl/BackgroundWorker.cpp
++++ b/power-libperfmgr/aidl/BackgroundWorker.cpp
+@@ -84,47 +84,27 @@ void PriorityQueueWorkerPool::schedule(int64_t templateQueueWorkerId, int64_t pa
+ }
+ 
+ void PriorityQueueWorkerPool::loop() {
+-    Package package;
+-    while (mRunning) {
++    for (;;) {
+         std::unique_lock<std::mutex> lock(mMutex);
+-        // Default to longest wait possible without overflowing if there is
+-        // nothing to work on in the queue
+-        std::chrono::steady_clock::time_point deadline =
+-                std::chrono::steady_clock::time_point::max();
+-
+-        // Use next item to work on deadline if available
+-        if (!mPackageQueue.empty()) {
+-            deadline = mPackageQueue.top().deadline;
+-        }
+-
+-        // Wait until signal or deadline
+-        mCv.wait_until(lock, deadline, [&]() {
+-            // Check if stop running requested, if so return now
+-            if (!mRunning)
+-                return true;
+-
+-            // Check if nothing in queue (e.g. spurious wakeup), wait as long as possible again
++        // Check both shutdown and the current head under the queue lock after
++        // every wakeup. A producer can insert an earlier deadline while we wait.
++        while (mRunning) {
+             if (mPackageQueue.empty()) {
+-                deadline = std::chrono::steady_clock::time_point::max();
+-                return false;
++                mCv.wait(lock);
++                continue;
+             }
+-
+-            // Something in queue, use that as next deadline
+-            deadline = mPackageQueue.top().deadline;
+-            // Check if deadline is in the future still, continue waiting with updated deadline
+-            if (deadline > std::chrono::steady_clock::now())
+-                return false;
+-            // Next work entry's deadline is in the past or exactly now, time to work on it
+-            return true;
+-        });
++            const auto deadline = mPackageQueue.top().deadline;
++            if (deadline <= std::chrono::steady_clock::now()) {
++                break;
++            }
++            mCv.wait_until(lock, deadline);
++        }
+ 
+         if (!mRunning)
+-            break;
+-        if (mPackageQueue.empty())
+-            continue;
++            return;
+ 
+         // Copy work entry from queue and unlock
+-        package = mPackageQueue.top();
++        const Package package = mPackageQueue.top();
+         mPackageQueue.pop();
+         lock.unlock();
+ 
+diff --git a/power-libperfmgr/aidl/BackgroundWorker.h b/power-libperfmgr/aidl/BackgroundWorker.h
+index 5d070e124da88e0d80da93adffc0df459a382db7..3161e2135312ebf4e4157e07e28562bf080ea259 100644
+--- a/power-libperfmgr/aidl/BackgroundWorker.h
++++ b/power-libperfmgr/aidl/BackgroundWorker.h
+@@ -105,12 +105,14 @@ class TemplatePriorityQueueWorker {
+ 
+     void schedule(const PACKAGE &package,
+                   std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now()) {
++        int64_t packageId;
+         {
+             std::lock_guard<std::mutex> lock(mMutex);
+-            ++mPackageIdCounter;
+-            mPackages.emplace(mPackageIdCounter, package);
++            packageId = ++mPackageIdCounter;
++            mPackages.emplace(packageId, package);
+         }
+-        mWorker->schedule(mCallbackId, mPackageIdCounter, t);
++        // Another producer may enqueue a different timeout after we release mMutex.
++        mWorker->schedule(mCallbackId, packageId, t);
+     }
+ 
+   private:
+diff --git a/power-libperfmgr/aidl/ChannelGroup.cpp b/power-libperfmgr/aidl/ChannelGroup.cpp
+index 5ac1dee382636e2ff03f49f56e423e4cea7081ca..d9fcccbcdc9e8f5a60d0b8f4967156fcca1a0365 100644
+--- a/power-libperfmgr/aidl/ChannelGroup.cpp
++++ b/power-libperfmgr/aidl/ChannelGroup.cpp
+@@ -192,7 +192,14 @@ void ChannelGroup<PowerSessionManagerT, PowerHintSessionT>::runChannelGroup() {
+                                                 durationData.workPeriodStartTimestampNanos});
+                             }
+                             if (!durations.empty()) {
+-                                sessionPtr->reportActualWorkDuration(durations);
++                                if constexpr (requires {
++                                                  sessionPtr->reportActualWorkDurationFromChannel(
++                                                          durations);
++                                              }) {
++                                    sessionPtr->reportActualWorkDurationFromChannel(durations);
++                                } else {
++                                    sessionPtr->reportActualWorkDuration(durations);
++                                }
+                                 // Decrement the message index so we don't skip the next item
+                                 --messageIndex;
+                             }
+diff --git a/power-libperfmgr/aidl/Power.cpp b/power-libperfmgr/aidl/Power.cpp
+index 32a317cdce8cfd5cbb47a7b27590029c623194c6..68fa6b5be53134abe5b3d9d44acd1750c187157c 100644
+--- a/power-libperfmgr/aidl/Power.cpp
++++ b/power-libperfmgr/aidl/Power.cpp
+@@ -108,7 +108,8 @@ ndk::ScopedAStatus Power::setMode(Mode type, bool enabled) {
+             }
+             break;
+         case Mode::LAUNCH:
+-            if (mSustainedPerfModeOn) {
++            // Suppress new boosts, but let an earlier LAUNCH release its requests.
++            if (enabled && mSustainedPerfModeOn) {
+                 break;
+             }
+             [[fallthrough]];
+diff --git a/power-libperfmgr/aidl/PowerHintSession.cpp b/power-libperfmgr/aidl/PowerHintSession.cpp
+index 40688bbfe9e37342168c5cec7a7d667dbc79fee2..cf62bb5b91f6b5252dadb28c16fe1339a206c00c 100644
+--- a/power-libperfmgr/aidl/PowerHintSession.cpp
++++ b/power-libperfmgr/aidl/PowerHintSession.cpp
+@@ -287,6 +287,10 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::resume(
+     mDescriptor->is_active.store(true);
+     // resume boost
+     mPSManager->resume(mSessionId);
++    if (mPendingThreadBoost) {
++        mPendingThreadBoost = false;
++        updatePidControlVariable(getAdpfProfile()->mUclampMinInit);
++    }
+     ATRACE_INT(mAppDescriptorTrace->trace_active.c_str(), true);
+     ATRACE_INT(mAppDescriptorTrace->trace_min.c_str(), mDescriptor->pidControlVariable);
+     return ndk::ScopedAStatus::ok();
+@@ -421,6 +425,22 @@ template <class HintManagerT, class PowerSessionManagerT>
+ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::reportActualWorkDuration(
+         const std::vector<WorkDuration> &actualDurations) {
+     std::scoped_lock lock{mPowerHintSessionLock};
++    return reportActualWorkDurationLocked(actualDurations);
++}
++
++template <class HintManagerT, class PowerSessionManagerT>
++void PowerHintSession<HintManagerT, PowerSessionManagerT>::reportActualWorkDurationFromChannel(
++        const std::vector<WorkDuration> &actualDurations) {
++    std::scoped_lock lock{mPowerHintSessionLock};
++    if (mSessionClosed || !mDescriptor->is_active.load()) {
++        return;
++    }
++    reportActualWorkDurationLocked(actualDurations);
++}
++
++template <class HintManagerT, class PowerSessionManagerT>
++ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::reportActualWorkDurationLocked(
++        const std::vector<WorkDuration> &actualDurations) {
+     if (mSessionClosed) {
+         ALOGE("Error: session is dead");
+         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+@@ -684,6 +704,12 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::setThre
+         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+     }
+     mDescriptor->thread_ids = threadIds;
++    // The framework can replace the TIDs before resuming a force-paused session.
++    // Keep task profiles detached and start the vote only on resume.
++    if (!mDescriptor->is_active.load()) {
++        mPendingThreadBoost = true;
++        return ndk::ScopedAStatus::ok();
++    }
+     mPSManager->setThreadsFromPowerSession(mSessionId, threadIds);
+     // init boost
+     updatePidControlVariable(getAdpfProfile()->mUclampMinInit);
+diff --git a/power-libperfmgr/aidl/PowerHintSession.h b/power-libperfmgr/aidl/PowerHintSession.h
+index f32507927b96fc438f06b2463a7c2c6b5d15a0df..ba99128d57127c5c48eb29ef2e6df4f1ca3a5c15 100644
+--- a/power-libperfmgr/aidl/PowerHintSession.h
++++ b/power-libperfmgr/aidl/PowerHintSession.h
+@@ -63,6 +63,7 @@ class PowerHintSession : public BnPowerHintSession, public Immobile {
+     ndk::ScopedAStatus updateTargetWorkDuration(int64_t targetDurationNanos) override;
+     ndk::ScopedAStatus reportActualWorkDuration(
+             const std::vector<WorkDuration> &actualDurations) override;
++    void reportActualWorkDurationFromChannel(const std::vector<WorkDuration> &actualDurations);
+     ndk::ScopedAStatus sendHint(SessionHint hint) override;
+     ndk::ScopedAStatus setMode(SessionMode mode, bool enabled) override;
+     ndk::ScopedAStatus setThreads(const std::vector<int32_t> &threadIds) override;
+@@ -96,6 +97,8 @@ class PowerHintSession : public BnPowerHintSession, public Immobile {
+     static std::unique_ptr<SessionRecords> makeSessionRecords(const AdpfConfig &config);
+     ndk::ScopedAStatus setModeLocked(SessionMode mode, bool enabled)
+             REQUIRES(mPowerHintSessionLock);
++    ndk::ScopedAStatus reportActualWorkDurationLocked(
++            const std::vector<WorkDuration> &actualDurations) REQUIRES(mPowerHintSessionLock);
+ 
+     // Data
+     PowerSessionManagerT *mPSManager;
+@@ -111,6 +114,7 @@ class PowerHintSession : public BnPowerHintSession, public Immobile {
+     std::shared_ptr<AppDescriptorTrace> mAppDescriptorTrace;
+     time_point<steady_clock> mLastUpdatedTime GUARDED_BY(mPowerHintSessionLock);
+     bool mSessionClosed GUARDED_BY(mPowerHintSessionLock) = false;
++    bool mPendingThreadBoost GUARDED_BY(mPowerHintSessionLock) = false;
+     // Are cpu load change related hints are supported
+     std::unordered_map<std::string, std::optional<bool>> mutable mSupportedHints;
+     // Use the value of the last enum in enum_range +1 as array size
+diff --git a/power-libperfmgr/aidl/PowerSessionManager.cpp b/power-libperfmgr/aidl/PowerSessionManager.cpp
+index 7052ed3ef097583d228948ba0b129ae19a7da80c..26aebe8d2606c7095950d1419ef504591ae60010 100644
+--- a/power-libperfmgr/aidl/PowerSessionManager.cpp
++++ b/power-libperfmgr/aidl/PowerSessionManager.cpp
+@@ -20,16 +20,20 @@
+ #include "PowerSessionManager.h"
+ 
+ #include <android-base/file.h>
++#include <atomic>
++#include <cinttypes>
+ #include <log/log.h>
+ #include <powerhal_flags.h>
+ #include <private/android_filesystem_config.h>
+ #include <processgroup/processgroup.h>
+ #include <sys/syscall.h>
++#include <unistd.h>
+ #include <utils/Trace.h>
+ 
+ #include "AdpfTypes.h"
+ #include "AppDescriptorTrace.h"
+ #include "AppHintDesc.h"
++#include "SupportManager.h"
+ #include "tests/mocks/MockHintManager.h"
+ #include "utils/ThermalStateListener.h"
+ 
+@@ -61,6 +65,23 @@ struct sched_attr {
+     __u32 sched_util_max;
+ };
+ 
++// Count actual scheduler denials and preserve errno. Keep retry counts separate.
++// Process-wide counters are also read by dumpsys and the mock manager.
++static std::atomic<uint64_t> gUclampDenied{0};
++static std::atomic<uint64_t> gUclampWarnings{0};
++static std::atomic<int64_t> gUclampLastWarningMs{-1000};
++
++static void reportUclampDenial(int tid, int64_t nowMs) {
++    const auto count = gUclampDenied.fetch_add(1, std::memory_order_relaxed) + 1;
++    auto last = gUclampLastWarningMs.load(std::memory_order_relaxed);
++    if (nowMs - last >= 1000 &&
++        gUclampLastWarningMs.compare_exchange_strong(last, nowMs, std::memory_order_relaxed)) {
++        gUclampWarnings.fetch_add(1, std::memory_order_relaxed);
++        ALOGW("sched_setattr failed for thread %d, err=%d, process EPERM total=%" PRIu64,
++              tid, EPERM, count);
++    }
++}
++
+ static int set_uclamp(int tid, UclampRange range) {
+     // Ensure min and max are bounded by the range limits and each other
+     range.uclampMin = std::min(std::max(kUclampMin, range.uclampMin), kUclampMax);
+@@ -73,10 +94,18 @@ static int set_uclamp(int tid, UclampRange range) {
+     attr.sched_util_min = range.uclampMin;
+     attr.sched_util_max = range.uclampMax;
+ 
+-    const int ret = syscall(__NR_sched_setattr, tid, attr, 0);
++    const int ret = syscall(__NR_sched_setattr, tid, &attr, 0);
+     if (ret) {
+-        ALOGW("sched_setattr failed for thread %d, err=%d", tid, errno);
+-        return errno;
++        // The caller uses ESRCH to retire a dead task. Logging may change errno.
++        const int error = errno;
++        if (error == EPERM) {
++            reportUclampDenial(tid, std::chrono::duration_cast<std::chrono::milliseconds>(
++                                            std::chrono::steady_clock::now().time_since_epoch())
++                                            .count());
++        } else {
++            ALOGW("sched_setattr failed for thread %d, err=%d", tid, error);
++        }
++        return error;
+     }
+     return 0;
+ }
+@@ -274,6 +303,9 @@ void PowerSessionManager<HintManagerT>::dumpToFd(int fd) {
+                 dump_buf << "]\n";
+             });
+     dump_buf << "========== End PowerSessionManager ADPF list ==========\n";
++    dump_buf << "sched_setattr EPERM total=" << gUclampDenied.load(std::memory_order_relaxed)
++             << " warning_calls=" << gUclampWarnings.load(std::memory_order_relaxed)
++             << " coalesced_eperm_retries=" << mUclampRetry.coalesced() << "\n";
+ 
+     dump_buf << "========== Begin power session metrics list ==========\n";
+     dump_buf << "--- Ongoing sessions' metrics ---\n";
+@@ -307,6 +339,7 @@ void PowerSessionManager<HintManagerT>::pause(int64_t sessionId) {
+             ALOGW("Sess(%" PRId64 "), cannot pause, already inActive", sessionId);
+             return;
+         }
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = false;
+         if (sessValPtr->rampupBoostActive) {
+             sessValPtr->rampupBoostActive = false;
+@@ -345,6 +378,7 @@ void PowerSessionManager<HintManagerT>::resume(int64_t sessionId) {
+             ALOGW("Sess(%" PRId64 "), cannot resume, already active", sessionId);
+             return;
+         }
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = true;
+         if (sessValPtr->sessFrameMetrics) {
+             sessValPtr->sessFrameMetrics.value().resetMetric(
+@@ -538,7 +572,8 @@ void PowerSessionManager<HintManagerT>::applyUclampLocked(
+                 mSessionTaskMap.getTaskVoteRange(*tidIter, timePoint, uclampRange,
+                                                  config->mUclampMaxEfficientBase,
+                                                  config->mUclampMaxEfficientOffset);
+-                int stat = set_uclamp(*tidIter, uclampRange);
++                const auto stat = mUclampRetry.apply(sessionId, *tidIter, uclampRange,
++                                                     std::chrono::steady_clock::now(), set_uclamp);
+                 if (stat == ESRCH) {
+                     ALOGV("Removing dead thread %d from hint session %s.", *tidIter,
+                           sessValPtr->idString.c_str());
+@@ -597,6 +632,8 @@ void PowerSessionManager<HintManagerT>::forceSessionActive(int64_t sessionId, bo
+         if (nullptr == sessValPtr) {
+             return;
+         }
++        // Re-evaluate the task on thread replacement and close.
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = isActive;
+     }
+ 
+@@ -704,31 +741,34 @@ void PowerSessionManager<HintManagerT>::updateHboostStatistics(int64_t sessionId
+ }
+ 
+ template <class HintManagerT>
+-std::vector<std::string> PowerSessionManager<HintManagerT>::getSessionTaskProfiles(int64_t sessionId,
+-                                                                     bool isSetProfile) const {
+-    auto sessValPtr = mSessionTaskMap.findSession(sessionId);
+-    if (isSetProfile) {
+-        if (nullptr == sessValPtr) {
+-            return {"SCHED_QOS_SENSITIVE_STANDARD"};
+-        }
+-        if (sessValPtr->procTag == ProcessTag::SYSTEM_UI) {
+-            return {"SCHED_QOS_SENSITIVE_EXTREME"};
+-        } else {
+-            switch (sessValPtr->tag) {
+-                case SessionTag::SURFACEFLINGER:
+-                    if (HintManagerT::GetInstance()->GetOtherConfigs().enableSFPreferHighCap &&
+-                        !powerhal::flags::ramp_down_sf_prefer_high_cap())
+-                        return {"SCHED_QOS_SENSITIVE_EXTREME", "PreferHighCapSet"};
+-                    return {"SCHED_QOS_SENSITIVE_EXTREME"};
+-                case SessionTag::HWUI:
+-                    return {"SCHED_QOS_SENSITIVE_EXTREME"};
+-                default:
+-                    return {"SCHED_QOS_SENSITIVE_STANDARD"};
+-            }
+-        }
+-    } else {
+-        return {"SCHED_QOS_NONE"};
++std::vector<std::string> PowerSessionManager<HintManagerT>::getSessionTaskProfiles(
++        int64_t sessionId, bool isSetProfile) const {
++    const bool supportsSchedQos = SupportManager::hasTaskProfile("SCHED_QOS_NONE");
++    if (!isSetProfile) {
++        return supportsSchedQos ? std::vector<std::string>{"SCHED_QOS_NONE"}
++                                : std::vector<std::string>{};
+     }
++
++    std::lock_guard<std::mutex> lock(mSessionTaskMapMutex);
++    auto session = mSessionTaskMap.findSession(sessionId);
++    const bool useExtreme = session != nullptr &&
++                            (session->procTag == ProcessTag::SYSTEM_UI ||
++                             session->tag == SessionTag::SURFACEFLINGER ||
++                             session->tag == SessionTag::HWUI);
++    const std::string qosProfile =
++            useExtreme ? "SCHED_QOS_SENSITIVE_EXTREME" : "SCHED_QOS_SENSITIVE_STANDARD";
++    std::vector<std::string> profiles;
++    if (supportsSchedQos && SupportManager::hasTaskProfile(qosProfile)) {
++        profiles.push_back(qosProfile);
++    }
++    if (session != nullptr && session->procTag != ProcessTag::SYSTEM_UI &&
++        session->tag == SessionTag::SURFACEFLINGER &&
++        HintManagerT::GetInstance()->GetOtherConfigs().enableSFPreferHighCap &&
++        !powerhal::flags::ramp_down_sf_prefer_high_cap() &&
++        SupportManager::hasTaskProfile("PreferHighCapSet")) {
++        profiles.push_back("PreferHighCapSet");
++    }
++    return profiles;
+ }
+ 
+ template <class HintManagerT>
+diff --git a/power-libperfmgr/aidl/PowerSessionManager.h b/power-libperfmgr/aidl/PowerSessionManager.h
+index a77704b967c4e5dc0ef0d329af0a62235632001f..ac09fea0c23f82960ab45d8a3dfcb6356b8826b3 100644
+--- a/power-libperfmgr/aidl/PowerSessionManager.h
++++ b/power-libperfmgr/aidl/PowerSessionManager.h
+@@ -29,6 +29,7 @@
+ #include "SessionMetrics.h"
+ #include "SessionTaskMap.h"
+ #include "TaskRampupMultNode.h"
++#include "UclampRetry.h"
+ 
+ namespace aidl {
+ namespace google {
+@@ -106,6 +107,7 @@ class PowerSessionManager : public Immobile {
+     // Rewrite specific
+     mutable std::mutex mSessionTaskMapMutex;
+     SessionTaskMap mSessionTaskMap;
++    UclampRetry mUclampRetry;
+     std::shared_ptr<PriorityQueueWorkerPool> mPriorityQueueWorkerPool;
+ 
+     // Session timeout
+diff --git a/power-libperfmgr/aidl/SessionTaskMap.cpp b/power-libperfmgr/aidl/SessionTaskMap.cpp
+index db4f12c347acb97f8ef67efdd5a10ff4b68acf7e..cb6ea078131d620746a02464b73f33962ebb0820 100644
+--- a/power-libperfmgr/aidl/SessionTaskMap.cpp
++++ b/power-libperfmgr/aidl/SessionTaskMap.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <algorithm>
+ #include <sstream>
++#include <unordered_set>
+ 
+ namespace aidl {
+ namespace google {
+@@ -38,10 +39,8 @@ bool SessionTaskMap::add(int64_t sessionId, const SessionValueEntry &sv,
+ 
+     auto &sessEntry = mSessions[sessionId];
+     sessEntry.val = sessValPtr;
+-    sessEntry.linkedTasks = taskIds;
+-
+-    for (auto taskId : taskIds) {
+-        mTasks[taskId].push_back(sessValPtr);
++    if (!taskIds.empty()) {
++        return replace(sessionId, taskIds, nullptr, nullptr);
+     }
+     return true;
+ }
+@@ -106,6 +105,11 @@ Cycles SessionTaskMap::getSessionsGpuCapacity(
+         std::chrono::steady_clock::time_point time_point) const {
+     Cycles max(0);
+     for (auto const &[_, session] : mSessions) {
++        // Match CPU vote aggregation. Paused sessions retain their votes for
++        // resume, but must not hold GPU capacity while inactive.
++        if (!session.val->isActive) {
++            continue;
++        }
+         max = std::max(max,
+                        session.val->votes->getGpuCapacityRequest(time_point).value_or(Cycles(0)));
+     }
+@@ -232,34 +236,38 @@ bool SessionTaskMap::replace(int64_t sessionId, const std::vector<pid_t> &taskId
+         return false;
+     }
+ 
+-    // Make copies of val and threads
+-    auto svTmp = itr->second.val;
+-    const auto previousTaskIds = itr->second.linkedTasks;
+-
+-    // Determine newly added threads
+-    if (addedThreads) {
+-        for (auto tid : taskIds) {
+-            auto taskSessItr = mTasks.find(tid);
+-            if (taskSessItr == mTasks.end()) {
+-                addedThreads->push_back(tid);
+-            }
++    // One edge per (session, tid), in first-occurrence order. Build the new
++    // list before touching linkedTasks, which can itself be the input.
++    auto &entry = itr->second;
++    std::vector<pid_t> next;
++    std::unordered_set<pid_t> pending;
++    for (auto tid : taskIds) {
++        if (pending.insert(tid).second) {
++            next.push_back(tid);
+         }
+     }
+ 
+-    // Remove session from mappings
+-    remove(sessionId);
+-    // Add session value and task mappings
+-    add(sessionId, *svTmp, taskIds);
+-
+-    // Determine completely removed threads
+-    if (removedThreads) {
+-        for (auto tid : previousTaskIds) {
+-            auto taskSessItr = mTasks.find(tid);
+-            if (taskSessItr == mTasks.end()) {
+-                removedThreads->push_back(tid);
++    // Keep shared tasks and votes in place. Drop the task profile only
++    // when the last session using this thread has gone away.
++    for (auto tid : entry.linkedTasks) {
++        if (pending.erase(tid)) {
++            continue;
++        }
++        if (removeDeadTaskSessionMap(sessionId, tid) && removedThreads &&
++            mTasks.find(tid) == mTasks.end()) {
++            removedThreads->push_back(tid);
++        }
++    }
++    for (auto tid : next) {
++        if (pending.count(tid)) {
++            auto &sessions = mTasks[tid];
++            if (sessions.empty() && addedThreads) {
++                addedThreads->push_back(tid);
+             }
++            sessions.push_back(entry.val);
+         }
+     }
++    entry.linkedTasks = std::move(next);
+ 
+     return true;
+ }
+diff --git a/power-libperfmgr/aidl/SupportManager.cpp b/power-libperfmgr/aidl/SupportManager.cpp
+index 73bf66590225de533ba29ba7a6f496e363914fe3..272b1c239fe7e87e8ac1991c9653934558f125fe 100644
+--- a/power-libperfmgr/aidl/SupportManager.cpp
++++ b/power-libperfmgr/aidl/SupportManager.cpp
+@@ -16,11 +16,18 @@
+ 
+ #include "SupportManager.h"
+ 
++#include <android-base/file.h>
++#include <android-base/logging.h>
++#include <android-base/properties.h>
++#include <json/json.h>
+ #include <perfmgr/HintManager.h>
+ 
+ #include <bitset>
++#include <cerrno>
+ #include <map>
++#include <memory>
+ #include <type_traits>
++#include <unordered_set>
+ 
+ #include "AdpfTypes.h"
+ 
+@@ -112,6 +119,65 @@ std::map<SessionHint, int32_t> kSessionHintEarliestVersionMap = kSessionHintEarl
+ std::map<SessionMode, int32_t> kSessionModeEarliestVersionMap = kSessionModeEarliestVersion;
+ std::map<SessionTag, int32_t> kSessionTagEarliestVersionMap = kSessionTagEarliestVersion;
+ 
++bool SupportManager::hasTaskProfile(const std::string &name) {
++    struct ProfileDefinitions {
++        std::unordered_set<std::string> names;
++        bool complete = true;
++    };
++    static const auto profiles = [] {
++        ProfileDefinitions definitions;
++        const auto load = [&](const std::string &path, bool optional) {
++            std::string contents;
++            if (!::android::base::ReadFileToString(path, &contents)) {
++                if (!optional || errno != ENOENT) {
++                    LOG(WARNING) << "Unable to inspect task profiles from " << path;
++                    definitions.complete = false;
++                }
++                return;
++            }
++            Json::CharReaderBuilder builder;
++            std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
++            Json::Value root;
++            std::string error;
++            if (!reader->parse(contents.data(), contents.data() + contents.size(), &root, &error) ||
++                !root.isObject()) {
++                LOG(WARNING) << "Unable to parse task profiles from " << path;
++                definitions.complete = false;
++                return;
++            }
++            for (const auto *group : {"Profiles", "AggregateProfiles"}) {
++                const auto &entries = root[group];
++                if (entries.isNull()) {
++                    continue;
++                }
++                if (!entries.isArray()) {
++                    definitions.complete = false;
++                    continue;
++                }
++                for (const auto &profile : entries) {
++                    if (!profile.isObject() || !profile["Name"].isString()) {
++                        definitions.complete = false;
++                        continue;
++                    }
++                    definitions.names.insert(profile["Name"].asString());
++                }
++            }
++        };
++        load("/etc/task_profiles.json", false);
++        const auto apiLevel =
++                ::android::base::GetUintProperty<unsigned int>("ro.product.first_api_level", 0);
++        if (apiLevel > 0) {
++            load("/etc/task_profiles/task_profiles_" + std::to_string(apiLevel) + ".json", true);
++        }
++        load("/vendor/etc/task_profiles.json", true);
++        if (!definitions.complete) {
++            LOG(WARNING) << "Task profile inspection incomplete; preserving profile application";
++        }
++        return definitions;
++    }();
++    return !profiles.complete || profiles.names.contains(name);
++}
++
+ SupportInfo SupportManager::makeSupportInfo() {
+     SupportInfo out;
+     out.usesSessions = HintManager::GetInstance()->IsAdpfSupported();
+diff --git a/power-libperfmgr/aidl/SupportManager.h b/power-libperfmgr/aidl/SupportManager.h
+index c89bba217308cfd7832212f0e9023d3e23ebb4d2..234935787b49b767c0d9139cd63227c68edc4a3b 100644
+--- a/power-libperfmgr/aidl/SupportManager.h
++++ b/power-libperfmgr/aidl/SupportManager.h
+@@ -16,6 +16,8 @@
+ 
+ #pragma once
+ 
++#include <string>
++
+ #include "AdpfTypes.h"
+ 
+ namespace aidl::google::hardware::power::impl::pixel {
+@@ -23,6 +25,7 @@ namespace aidl::google::hardware::power::impl::pixel {
+ class SupportManager {
+   public:
+     static SupportInfo makeSupportInfo();
++    static bool hasTaskProfile(const std::string &name);
+ 
+   private:
+     static bool getAdfpSupported();
+diff --git a/power-libperfmgr/aidl/service.cpp b/power-libperfmgr/aidl/service.cpp
+index 8cc87e27e00942403c6ce422a99c1eb422c15066..54691c48e9155099108c181c26c362d656c555db 100644
+--- a/power-libperfmgr/aidl/service.cpp
++++ b/power-libperfmgr/aidl/service.cpp
+@@ -21,17 +21,19 @@
+ #include <android/binder_ibinder_platform.h>
+ #include <android/binder_manager.h>
+ #include <android/binder_process.h>
+-#include <processgroup/processgroup.h>
+ #include <perfmgr/HintManager.h>
++#include <processgroup/processgroup.h>
+ 
+ #include <thread>
+ 
+ #include "Power.h"
+ #include "PowerExt.h"
++#include "SupportManager.h"
+ #include "utils/ThermalStateListener.h"
+ 
+ using aidl::google::hardware::power::impl::pixel::Power;
+ using aidl::google::hardware::power::impl::pixel::PowerExt;
++using aidl::google::hardware::power::impl::pixel::SupportManager;
+ using aidl::google::hardware::power::impl::pixel::ThermalStateListener;
+ using ::android::perfmgr::HintManager;
+ 
+@@ -47,8 +49,9 @@ int main() {
+     }
+ 
+     // set task profile "PreferIdle" to lower scheduling latency.
+-    if (!SetTaskProfiles(0, {"PreferIdleSet"})) {
+-        LOG(WARNING) << "Device does not support 'PreferIdleSet' task profile.";
++    if (SupportManager::hasTaskProfile("PreferIdleSet") &&
++        !SetTaskProfiles(0, {"PreferIdleSet"})) {
++        LOG(WARNING) << "Failed to apply 'PreferIdleSet' task profile.";
+     }
+ 
+     // single thread
+diff --git a/power-libperfmgr/aidl/UclampRetry.h b/power-libperfmgr/aidl/UclampRetry.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ac713988aa9900ef749dc11de364e11453fd27a
+--- /dev/null
++++ b/power-libperfmgr/aidl/UclampRetry.h
+@@ -0,0 +1,87 @@
++/*
++ * Copyright 2026 Szmazwidi and Codex
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <array>
++#include <cerrno>
++#include <chrono>
++#include <cstdint>
++#include <optional>
++
++#include "UClampVoter.h"
++
++namespace aidl::google::hardware::power::impl::pixel {
++
++// Serialized by PowerSessionManager::mSessionTaskMapMutex. This is a fixed
++// size negative cache. Collisions cause a real call. Never cache success.
++class UclampRetry {
++  public:
++    using Clock = std::chrono::steady_clock;
++
++    template <class Apply>
++    std::optional<int> apply(int64_t session, int tid, UclampRange range,
++                             Clock::time_point now, Apply submit) {
++        // Once this manager can set a clamp, every request (including
++        // repeated resets after a failure) must reach the scheduler.
++        if (mEverApplied) return submit(tid, range);
++        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
++        const bool same = slot.denials && slot.tid == tid && slot.session == session &&
++                          slot.min == range.uclampMin && slot.max == range.uclampMax &&
++                          now >= slot.first && now - slot.first < std::chrono::milliseconds(100);
++        if (same && slot.denials >= 2) {
++            ++mCoalesced;
++            return std::nullopt;
++        }
++        const int error = submit(tid, range);
++        if (error == 0) mEverApplied = true;
++        // A changed vote, including a return to the default, is always sent.
++        // Observe ESRCH directly on the next real call and retire it as usual.
++        if (error == EPERM && tid > 0 && range.uclampMin >= kUclampMin &&
++            range.uclampMin <= kUclampMax && range.uclampMax == kUclampMax) {
++            if (same) {
++                ++slot.denials;
++            } else {
++                slot = {session, tid, range.uclampMin, range.uclampMax, 1, now};
++            }
++        } else {
++            slot.denials = 0;
++        }
++        return error;
++    }
++
++    void invalidate(int tid) {
++        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
++        if (slot.tid == tid) slot.denials = 0;
++    }
++
++    uint64_t coalesced() const { return mCoalesced; }
++
++  private:
++    struct Entry {
++        int64_t session;
++        int tid;
++        int min;
++        int max;
++        unsigned denials;
++        Clock::time_point first;
++    };
++    std::array<Entry, 64> mSlots{};
++    uint64_t mCoalesced = 0;
++    bool mEverApplied = false;
++};
++
++}  // namespace aidl::google::hardware::power::impl::pixel

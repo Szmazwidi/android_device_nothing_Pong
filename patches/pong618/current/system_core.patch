@@ -1,0 +1,39 @@
+diff --git a/healthd/Android.bp b/healthd/Android.bp
+index 6f14588c886cca8ac1e8dd72a0c6360fa436c433..386f4a8073887f71790b45805ee961a9105c5a52 100644
+--- a/healthd/Android.bp
++++ b/healthd/Android.bp
+@@ -276,6 +276,9 @@ cc_binary {
+ 
+     target: {
+         recovery: {
++            // A recovery Health HAL can override charger.recovery. Install the
++            // service definition only with the executable it starts.
++            required: ["charger.recovery.rc"],
+             // No UI and libsuspend for recovery charger.
+             cflags: [
+                 "-DCHARGER_FORCE_NO_UI=1",
+@@ -294,6 +297,13 @@ cc_binary {
+     },
+ }
+ 
++prebuilt_etc {
++    name: "charger.recovery.rc",
++    src: "charger.recovery.rc",
++    sub_dir: "init",
++    recovery: true,
++}
++
+ cc_test {
+     name: "battery_monitor_test",
+     cflags: [
+diff --git a/healthd/charger.recovery.rc b/healthd/charger.recovery.rc
+new file mode 100644
+index 0000000000000000000000000000000000000000..4141e1b04ce3e89863b09f858d4a582c58953791
+--- /dev/null
++++ b/healthd/charger.recovery.rc
+@@ -0,0 +1,5 @@
++# Moved from bootable/recovery/etc/init.rc.
++service charger /system/bin/charger
++    critical
++    seclabel u:r:charger:s0
++    user root

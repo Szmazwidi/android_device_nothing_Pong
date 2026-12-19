@@ -1,0 +1,31 @@
+diff --git a/aidl/main.cpp b/aidl/main.cpp
+index ce7a2aeda9131106c9248956214e366e27ec1d8a..69847dbdb1184daf9369b3e3f382b1a4675a5b2c 100644
+--- a/aidl/main.cpp
++++ b/aidl/main.cpp
+@@ -49,10 +49,11 @@ class ChargerCallbackImpl : public ChargerCallback {
+ static constexpr const char* gInstanceName = "default";
+ static constexpr std::string_view gChargerArg{"--charger"};
+ 
+-static constexpr std::array<std::string_view, 3> ucsiPSYNames = {
++static constexpr std::array<std::string_view, 4> ucsiPSYNames = {
+         "ucsi-source-psy-soc:qcom,pmic_glink:qcom,ucsi1",
+         "ucsi-source-psy-soc:qcom,pmic_glink:qcom,ucsi2",
+-        "ucsi-source-psy-soc:pmic-glink:ucsi-glink1"
++        "ucsi-source-psy-soc:pmic-glink:ucsi-glink1",
++        "ucsi-source-psy-ucsi_glink_qti_ppm1",
+ };
+ 
+ #define RETRY_COUNT    100
+@@ -69,9 +70,9 @@ void qti_healthd_board_init(struct healthd_config *hc)
+     bool is_no_batt_psy;
+     int soc = property_get_int32("ro.vendor.qti.soc_id", -1);
+ 
+-    hc->ignorePowerSupplyNames.push_back(android::String8(ucsiPSYNames[0]));
+-    hc->ignorePowerSupplyNames.push_back(android::String8(ucsiPSYNames[1]));
+-    hc->ignorePowerSupplyNames.push_back(android::String8(ucsiPSYNames[2]));
++    for (const auto name : ucsiPSYNames) {
++        hc->ignorePowerSupplyNames.emplace_back(name);
++    }
+ 
+     is_no_batt_psy = property_get_bool("persist.vendor.hal_health.no_batt_psy", false);
+ 
