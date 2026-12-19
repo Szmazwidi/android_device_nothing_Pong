@@ -1,0 +1,117 @@
+--- a/mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c
++++ b/mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c
+@@ -178,6 +178,25 @@
+ }
+ EXPORT_SYMBOL(ipa_register_rmnet_ctl_cb);
+ 
++/* Caller holds lock, has stopped TX under tx_lock and cannot reopen
++ * the channel before the worker and its queue have drained.
++ */
++static void rmnet_ctl_drain_tx(void)
++{
++	struct rmnet_ctl_ipa3_context *ctx = rmnet_ctl_ipa3_ctx;
++	struct sk_buff *skb;
++	unsigned long flags;
++
++	cancel_delayed_work_sync(&rmnet_ctl_wakeup_work);
++	while ((skb = skb_dequeue(&ctx->tx_queue))) {
++		spin_lock_irqsave(&ctx->tx_lock, flags);
++		ctx->stats.tx_pkt_dropped++;
++		ctx->stats.tx_byte_dropped += skb->len;
++		spin_unlock_irqrestore(&ctx->tx_lock, flags);
++		kfree_skb(skb);
++	}
++}
++
+ int ipa_unregister_rmnet_ctl_cb(void)
+ {
+ 	unsigned long flags;
+@@ -220,6 +239,7 @@
+ 		rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_PIPE_READY;
+ 
+ 	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++	rmnet_ctl_drain_tx();
+ 	ipa3_rmnet_ctl_deregister_pm_client();
+ 	mutex_unlock(&rmnet_ctl_ipa3_ctx->lock);
+ 
+@@ -426,6 +446,7 @@
+ 
+ int ipa3_teardown_apps_low_lat_pipes(void)
+ {
++	unsigned long flags;
+ 	int ret = 0;
+ 
+ 	if (rmnet_ctl_ipa3_ctx->state != IPA_RMNET_CTL_PIPE_READY &&
+@@ -444,10 +465,19 @@
+ 			IPAERR("Invalid stop_cb\n");
+ 			return -EFAULT;
+ 		}
++		mutex_lock(&rmnet_ctl_ipa3_ctx->lock);
++		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 		if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_PIPE_READY)
+ 			rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_NOT_REG;
+-		else
++		else if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START)
+ 			rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_REGD;
++		rmnet_ctl_ipa3_ctx->pm_generation++;
++		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++		rmnet_ctl_drain_tx();
++		if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_REGD &&
++		    !atomic_read(&rmnet_ctl_ipa3_ctx->stats.outstanding_pkts))
++			ipa_pm_deferred_deactivate(rmnet_ctl_ipa3_ctx->rmnet_ctl_pm_hdl);
++		mutex_unlock(&rmnet_ctl_ipa3_ctx->lock);
+ 	}
+ 	if (rmnet_ctl_ipa3_ctx->pipe_state & IPA_RMNET_CTL_PIPE_RX_READY) {
+ 		ret = ipa_teardown_sys_pipe(
+@@ -557,10 +587,10 @@
+ 	 */
+ 	ret = ipa_tx_dp(IPA_CLIENT_APPS_WAN_LOW_LAT_PROD, skb, NULL);
+ 	if (ret) {
+-		if (ret == -EPIPE) {
++		if (ret == -EPIPE)
+ 			IPAERR("Low lat fatal: pipe is not valid\n");
+-			spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock,
+-				flags);
++		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++		if (ret == -EPIPE || pm_generation != rmnet_ctl_ipa3_ctx->pm_generation) {
+ 			rmnet_ctl_ipa3_ctx->stats.tx_pkt_dropped++;
+ 			rmnet_ctl_ipa3_ctx->stats.tx_byte_dropped +=
+ 				skb->len;
+@@ -573,8 +603,12 @@
+ 			kfree_skb(skb);
+ 			return 0;
+ 		}
+-		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++		/* A non-empty queue diverts all following packets to its tail.
++		 * Pair the first enqueue with the existing delayed TX worker.
++		 */
+ 		skb_queue_head(&rmnet_ctl_ipa3_ctx->tx_queue, skb);
++		queue_delayed_work(rmnet_ctl_ipa3_ctx->wq,
++				   &rmnet_ctl_wakeup_work, msecs_to_jiffies(1));
+ 		ret = 0;
+ 		goto out;
+ 	}
+@@ -601,6 +635,13 @@
+ 	unsigned long flags;
+ 	struct sk_buff *skb;
+ 	int len = 0;
++
++	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++	if (rmnet_ctl_ipa3_ctx->state != IPA_RMNET_CTL_START) {
++		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++		return;
++	}
++	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 
+ 	/* calling from WQ */
+ 	ret = ipa_pm_activate_sync(rmnet_ctl_ipa3_ctx->rmnet_ctl_pm_hdl);
+@@ -615,7 +656,8 @@
+ 
+ 	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 	/* dequeue the skb */
+-	while (skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) > 0) {
++	while (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START &&
++	       skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) > 0) {
+ 		skb = skb_dequeue(&rmnet_ctl_ipa3_ctx->tx_queue);
+ 		if (skb == NULL)
+ 			continue;

@@ -1,0 +1,115 @@
+--- a/dsi/dsi_display.c
++++ b/dsi/dsi_display.c
+@@ -10,6 +10,7 @@
+ #include <linux/err.h>
+ #include <linux/version.h>
+ #include <linux/ktime.h>
++#include <linux/moduleparam.h>
+ 
+ #include "msm_drv.h"
+ #include "sde_connector.h"
+@@ -55,6 +56,13 @@
+ };
+ 
+ int nt_cur_refresh_rate = 120;
++
++/* Disabled on first boot. Load-time opt-in only: no sysfs runtime toggle
++ * can race a trial or strand a dirty panel on deactivation.
++ */
++static bool pong_ltpo_trial;
++module_param(pong_ltpo_trial, bool, 0444);
++MODULE_PARM_DESC(pong_ltpo_trial, "Opt in to experimental Pong SFM at module load (default off)");
+ 
+ static void dsi_display_panel_id_notification(struct dsi_display *display);
+ extern int finger_hbm_flag;
+@@ -256,7 +264,7 @@
+ 		return -EINVAL;
+ 
+ 	panel = dsi_display->panel;
+-	sfm_panel = nt_is_panel_detected(panel);
++	sfm_panel = pong_ltpo_trial && nt_is_panel_detected(panel);
+ 	if (sfm_panel)
+ 		mutex_lock(&dsi_display->display_lock);
+ 	mutex_lock(&panel->panel_lock);
+@@ -1559,7 +1567,7 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	sfm_panel = nt_is_panel_detected(display->panel);
++	sfm_panel = pong_ltpo_trial && nt_is_panel_detected(display->panel);
+ 	if (sfm_panel) {
+ 		mutex_lock(&display->display_lock);
+ 		if (power_mode != SDE_MODE_DPMS_ON ||
+@@ -3895,7 +3903,7 @@
+ 	struct dsi_panel *panel = display->panel;
+ 	int rc;
+ 
+-	if (!nt_is_panel_detected(panel))
++	if (!pong_ltpo_trial || !nt_is_panel_detected(panel))
+ 		return;
+ 	dsi_panel_acquire_panel_lock(panel);
+ 	panel->sfm_full_enable_ok = false;
+@@ -3914,7 +3922,7 @@
+ 	struct dsi_panel *panel;
+ 	int rc;
+ 
+-	if (!display || !nt_is_panel_detected(display->panel))
++	if (!pong_ltpo_trial || !display || !nt_is_panel_detected(display->panel))
+ 		return;
+ 	mutex_lock(&display->display_lock);
+ 	panel = display->panel;
+@@ -3937,7 +3945,7 @@
+ 	struct dsi_panel *panel = display->panel;
+ 	int rc = 0;
+ 
+-	if (!nt_is_panel_detected(panel))
++	if (!pong_ltpo_trial || !nt_is_panel_detected(panel))
+ 		return;
+ 	dsi_panel_acquire_panel_lock(panel);
+ 	panel->sfm_trial_ready = false;
+@@ -3973,7 +3981,7 @@
+ 
+ 	if (!display)
+ 		return -ENODEV;
+-	if (index != 8 && index != 16)
++	if (!pong_ltpo_trial || (index != 8 && index != 16))
+ 		return -EOPNOTSUPP;
+ 	if (!data || (index == 8 ?
+ 	    (length != sizeof(trial_wire) || memcmp(data, trial_wire, length)) :
+@@ -9346,7 +9354,7 @@
+ 		return -EINVAL;
+ 	}
+ 	SDE_EVT32(SDE_EVTLOG_FUNC_ENTRY);
+-	if (nt_is_panel_detected(display->panel)) {
++	if (pong_ltpo_trial && nt_is_panel_detected(display->panel)) {
+ 		dsi_panel_acquire_panel_lock(display->panel);
+ 		display->panel->sfm_full_enable_ok = false;
+ 		display->panel->sfm_trial_ready = false;
+@@ -9432,7 +9440,8 @@
+ 			       display->name, rc);
+ 			goto error_disable_panel;
+ 		}
+-		if (nt_is_panel_detected(display->panel) && !display->poms_pending) {
++		if (pong_ltpo_trial && nt_is_panel_detected(display->panel) &&
++		    !display->poms_pending) {
+ 			dsi_panel_acquire_panel_lock(display->panel);
+ 			display->panel->sfm_full_enable_ok = true;
+ 			dsi_panel_release_panel_lock(display->panel);
+@@ -9486,7 +9495,7 @@
+ 		(DSI_MODE_FLAG_POMS_TO_CMD | DSI_MODE_FLAG_POMS_TO_VID |
+ 		 DSI_MODE_FLAG_DMS)))
+ 		dsi_sfm_rearm(display);
+-	else if (nt_is_panel_detected(display->panel)) {
++	else if (pong_ltpo_trial && nt_is_panel_detected(display->panel)) {
+ 		dsi_panel_acquire_panel_lock(display->panel);
+ 		display->panel->sfm_full_enable_ok = false;
+ 		display->panel->sfm_trial_ready = false;
+@@ -9570,7 +9579,7 @@
+ 
+ 	SDE_EVT32(SDE_EVTLOG_FUNC_ENTRY);
+ 	mutex_lock(&display->display_lock);
+-	if (nt_is_panel_detected(display->panel)) {
++	if (pong_ltpo_trial && nt_is_panel_detected(display->panel)) {
+ 		dsi_panel_acquire_panel_lock(display->panel);
+ 		if (display->panel->sfm_trial_ready && display->panel->sfm_trial_dirty) {
+ 			int restore_rc = dsi_sfm_restore_locked(display);

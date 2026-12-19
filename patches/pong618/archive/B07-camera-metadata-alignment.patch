@@ -1,0 +1,89 @@
+--- a/camera/src/camera_metadata.c
++++ b/camera/src/camera_metadata.c
+@@ -456,11 +456,12 @@
+         return CAMERA_METADATA_VALIDATION_ERROR;
+     }
+ 
+-    // Create an aligned header
++    // Shifted, byte-packed input is supported. Only use aligned locals for typed reads.
++    const uint8_t *bytes = (const uint8_t *)metadata;
+     camera_metadata_t headerCopy;
+     const camera_metadata_t *header;
+     if (alignmentOffset != 0) {
+-        memcpy(&headerCopy, metadata, sizeof(camera_metadata_t));
++        memcpy(&headerCopy, bytes, sizeof(headerCopy));
+         header = &headerCopy;
+     } else {
+         header = metadata;
+@@ -530,24 +531,21 @@
+ 
+     // Validate each entry
+     const metadata_size_t entry_count = header->entry_count;
+-    camera_metadata_buffer_entry_t *entries = get_entries(metadata);
++    const uint8_t *entries = bytes + header->entries_start;
+ 
+     for (size_t i = 0; i < entry_count; ++i) {
+ 
+-        if ((uintptr_t)&entries[i] + alignmentOffset !=
+-                ALIGN_TO((uintptr_t)&entries[i] + alignmentOffset, ENTRY_ALIGNMENT)) {
++        const uint8_t *entryBytes = entries + i * sizeof(camera_metadata_buffer_entry_t);
++        if ((uintptr_t)entryBytes + alignmentOffset !=
++                ALIGN_TO((uintptr_t)entryBytes + alignmentOffset, ENTRY_ALIGNMENT)) {
+             ALOGE("%s: Entry index %zu had bad alignment (address %p),"
+                   " expected alignment %zu",
+-                  __FUNCTION__, i, &entries[i], ENTRY_ALIGNMENT);
++                  __FUNCTION__, i, entryBytes, ENTRY_ALIGNMENT);
+             return CAMERA_METADATA_VALIDATION_ERROR;
+         }
+ 
+         camera_metadata_buffer_entry_t entry;
+-        if (alignmentOffset != 0) {
+-            memcpy(&entry, entries + i, sizeof(camera_metadata_buffer_entry_t));
+-        } else {
+-            entry = entries[i];
+-        }
++        memcpy(&entry, entryBytes, sizeof(entry));
+ 
+         if (entry.type >= NUM_TYPES) {
+             ALOGE("%s: Entry index %zu had a bad type %d",
+@@ -574,27 +572,25 @@
+         }
+ 
+         if (data_size != 0) {
+-            camera_metadata_data_t *data =
+-                    (camera_metadata_data_t*) (get_data(metadata) +
+-                                               entry.data.offset);
++            const uint8_t *data = bytes + header->data_start + entry.data.offset;
+ 
+             if ((uintptr_t)data + alignmentOffset !=
+                         ALIGN_TO((uintptr_t)data + alignmentOffset, DATA_ALIGNMENT)) {
+                 ALOGE("%s: Entry index %zu had bad data alignment (address %p),"
+                       " expected align %zu, (tag name %s, data size %zu)",
+                       __FUNCTION__, i, data, DATA_ALIGNMENT,
+-                      get_local_camera_metadata_tag_name(entry.tag, metadata) ?
++                      get_local_camera_metadata_tag_name(entry.tag, header) ?
+                               : "unknown", data_size);
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+ 
+             size_t data_entry_end = entry.data.offset + data_size;
+             if (data_entry_end < entry.data.offset || // overflow check
+-                data_entry_end > metadata->data_capacity) {
++                data_entry_end > header->data_capacity) {
+ 
+                 ALOGE("%s: Entry index %zu data ends (%zu) beyond the capacity "
+                       "%" PRIu32, __FUNCTION__, i, data_entry_end,
+-                      metadata->data_capacity);
++                      header->data_capacity);
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+ 
+@@ -602,7 +598,7 @@
+             if (entry.data.offset != 0) {
+                 ALOGE("%s: Entry index %zu had 0 items, but offset was non-0 "
+                      "(%" PRIu32 "), tag name: %s", __FUNCTION__, i, entry.data.offset,
+-                        get_local_camera_metadata_tag_name(entry.tag, metadata) ? : "unknown");
++                        get_local_camera_metadata_tag_name(entry.tag, header) ? : "unknown");
+                 return CAMERA_METADATA_VALIDATION_ERROR;
+             }
+         } // else data stored inline, so we look at value which can be anything.

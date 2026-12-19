@@ -1,0 +1,84 @@
+Subject: [PATCH] media: v4l2: preserve VIDC BT.601 SDR on NV12 UBWC input
+
+Follow up the two Pong B07-hlg patches on the Kleaf workspace.
+The QTI AVC and HEVC encoders use transfer 203 on Q12C, full-range
+470 System BG with XV601. v4l_sanitize_colorspace() turns this into
+DEFAULT and VIDC emits the reserved transfer 0. Keep just this tuple
+for opted-in VIDC encoder input. Do not infer a transfer when it is
+missing, or change any other color field. Preserve the existing
+BT.2020 HLG rule and UAPI. Rename the private bit to cover both cases.
+
+Local adaptation to the VIDC UAPI and Linux 6.18.66. Apply after
+B07-hlg-core-61866.patch and B07-hlg-vidc-61866.patch.
+---
+--- a/common/drivers/media/v4l2-core/v4l2-ioctl.c
++++ b/common/drivers/media/v4l2-core/v4l2-ioctl.c
+@@ -1079,17 +1079,22 @@
+ 		u32 ycbcr_enc = fmt->fmt.pix_mp.ycbcr_enc;
+ 		u32 quantization = fmt->fmt.pix_mp.quantization;
+ 		u32 xfer_func = fmt->fmt.pix_mp.xfer_func;
+-		/* VIDC uses 209 for HLG. Limit the exception to the encoder's
+-		 * BT.2020 limited-range P010 and compressed TP10 input formats.
++		/* Preserve only private VIDC encoder input tuples. Validate
++		 * every other field and all standard transfers as usual.
+ 		 */
++		bool vidc_input = fmt->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
++			test_bit(V4L2_FL_QUIRK_VIDC_XFER, &vfd->flags);
+ 		bool vidc_hlg = xfer_func == 209 &&
+-			fmt->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
+-			test_bit(V4L2_FL_QUIRK_VIDC_HLG, &vfd->flags) &&
+ 			fmt->fmt.pix_mp.colorspace == V4L2_COLORSPACE_BT2020 &&
+ 			ycbcr_enc == V4L2_YCBCR_ENC_BT2020 &&
+ 			quantization == V4L2_QUANTIZATION_LIM_RANGE &&
+ 			(fmt->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_P010 ||
+ 			 fmt->fmt.pix_mp.pixelformat == v4l2_fourcc('Q', '1', '0', 'C'));
++		bool vidc_bt601 = xfer_func == 203 &&
++			fmt->fmt.pix_mp.colorspace == V4L2_COLORSPACE_470_SYSTEM_BG &&
++			ycbcr_enc == V4L2_YCBCR_ENC_XV601 &&
++			quantization == V4L2_QUANTIZATION_FULL_RANGE &&
++			fmt->fmt.pix_mp.pixelformat == v4l2_fourcc('Q', '1', '2', 'C');
+ 
+ 		v4l_sanitize_colorspace(fmt->fmt.pix_mp.pixelformat,
+ 					&fmt->fmt.pix_mp.colorspace, &ycbcr_enc,
+@@ -1097,7 +1102,7 @@
+ 
+ 		fmt->fmt.pix_mp.ycbcr_enc = ycbcr_enc;
+ 		fmt->fmt.pix_mp.quantization = quantization;
+-		if (!vidc_hlg)
++		if (!vidc_input || !(vidc_hlg || vidc_bt601))
+ 			fmt->fmt.pix_mp.xfer_func = xfer_func;
+ 	}
+ }
+--- a/common/include/media/v4l2-dev.h
++++ b/common/include/media/v4l2-dev.h
+@@ -84,8 +84,8 @@
+  *	but the old crop API will still work as expected in order to preserve
+  *	backwards compatibility.
+  *	Never set this flag for new drivers.
+- * @V4L2_FL_QUIRK_VIDC_HLG:
+- *	Keep the private HLG transfer value on 10-bit VIDC encoder input.
++ * @V4L2_FL_QUIRK_VIDC_XFER:
++ *	Keep selected private transfer values on VIDC encoder input.
+  * @V4L2_FL_SUBDEV_RO_DEVNODE:
+  *	indicates that the video device node is registered in read-only mode.
+  *	The flag only applies to device nodes registered for sub-devices, it is
+@@ -98,7 +98,7 @@
+ 	V4L2_FL_USES_V4L2_FH		= 1,
+ 	V4L2_FL_QUIRK_INVERTED_CROP	= 2,
+ 	V4L2_FL_SUBDEV_RO_DEVNODE	= 3,
+-	V4L2_FL_QUIRK_VIDC_HLG		= 4,
++	V4L2_FL_QUIRK_VIDC_XFER		= 4,
+ };
+ 
+ /* Priority helper functions */
+--- a/devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_probe.c
++++ b/devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_probe.c
+@@ -192,7 +192,7 @@
+ 		V4L2_CAP_META_OUTPUT |
+ 		V4L2_CAP_STREAMING;
+ 	if (type == MSM_VIDC_ENCODER)
+-		set_bit(V4L2_FL_QUIRK_VIDC_HLG, &core->vdev[index].vdev.flags);
++		set_bit(V4L2_FL_QUIRK_VIDC_XFER, &core->vdev[index].vdev.flags);
+ 	rc = video_register_device(&core->vdev[index].vdev,
+ 					VFL_TYPE_VIDEO, nr);
+ 	if (rc) {

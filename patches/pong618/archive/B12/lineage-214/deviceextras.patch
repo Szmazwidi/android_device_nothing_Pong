@@ -1,0 +1,571 @@
+diff --git a/DeviceExtras/AndroidManifest.xml b/DeviceExtras/AndroidManifest.xml
+--- a/DeviceExtras/AndroidManifest.xml
++++ b/DeviceExtras/AndroidManifest.xml
+@@ -29,6 +29,7 @@
+     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+ 
+     <application
++        android:name=".DeviceExtrasApplication"
+         android:label="@string/device_title"
+         android:persistent="true"
+ 	android:defaultToDeviceProtectedStorage="true"
+diff --git a/DeviceExtras/src/org/neoteric/device/DeviceExtras/DeviceExtrasApplication.java b/DeviceExtras/src/org/neoteric/device/DeviceExtras/DeviceExtrasApplication.java
+new file mode 100644
+--- /dev/null
++++ b/DeviceExtras/src/org/neoteric/device/DeviceExtras/DeviceExtrasApplication.java
+@@ -0,0 +1,37 @@
++/*
++* Copyright (C) 2016 The OmniROM Project
++* Copyright (C) 2021 The dot X Project
++* Copyright (C) 2018-2021 crDroid Android Project
++*
++* This program is free software: you can redistribute it and/or modify
++* it under the terms of the GNU General Public License as published by
++* the Free Software Foundation, either version 2 of the License, or
++* (at your option) any later version.
++*
++* This program is distributed in the hope that it will be useful,
++* but WITHOUT ANY WARRANTY; without even the implied warranty of
++* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++* GNU General Public License for more details.
++*
++* You should have received a copy of the GNU General Public License
++* along with this program. If not, see <http://www.gnu.org/licenses/>.
++*
++*/
++package org.neoteric.device.DeviceExtras;
++
++import android.app.Application;
++
++import androidx.preference.PreferenceManager;
++
++public final class DeviceExtrasApplication extends Application {
++    @Override
++    public void onCreate() {
++        super.onCreate();
++
++        // LOCKED_BOOT_COMPLETED is not replayed after a persistent process restart.
++        if (PreferenceManager.getDefaultSharedPreferences(this)
++                .getBoolean(DeviceExtras.KEY_THERMAL_LIMITER, false)) {
++            ThermalLimiter.startMonitoring(this);
++        }
++    }
++}
+diff --git a/DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java b/DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java
+--- a/DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java
++++ b/DeviceExtras/src/org/neoteric/device/DeviceExtras/FileUtils.java
+@@ -56,10 +56,7 @@
+      * @return true on success, false on failure
+      */
+     public static boolean writeValue(String fileName, String value) {
+-        BufferedWriter writer = null;
+-        
+-        try {
+-            writer = new BufferedWriter(new FileWriter(fileName));
++        try (BufferedWriter writer = new BufferedWriter(new FileWriter(fileName))) {
+             writer.write(value);
+         } catch (FileNotFoundException e) {
+             Log.w(TAG, "No such file " + fileName + " for writing", e);
+@@ -67,16 +64,8 @@
+         } catch (IOException e) {
+             Log.e(TAG, "Could not write to file " + fileName, e);
+             return false;
+-        } finally {
+-            try {
+-                if (writer != null) {
+-                    writer.close();
+-                }
+-            } catch (IOException e) {
+-                // Ignored, not much we can do anyway
+-            }
+         }
+-        
++
+         return true;
+     }
+ 
+@@ -150,7 +139,7 @@
+      */
+ 
+     public static String readOneLine(String fileName) {
+-        String line = "0";
++        String line = null;
+         BufferedReader reader = null;
+ 
+         try {
+diff --git a/DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java b/DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java
+--- a/DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java
++++ b/DeviceExtras/src/org/neoteric/device/DeviceExtras/ThermalLimiter.java
+@@ -27,8 +27,10 @@
+ import android.content.IntentFilter;
+ import android.content.SharedPreferences;
+ import android.hardware.display.DisplayManager;
++import android.os.BatteryManager;
+ import android.os.Handler;
+ import android.os.Looper;
++import android.provider.Settings;
+ import android.util.Log;
+ import android.view.Display;
+ import android.widget.Toast;
+@@ -43,6 +45,8 @@
+ 
+ public class ThermalLimiter implements OnPreferenceChangeListener {
+     private static final String TAG = "ThermalLimiter";
++    private static final String KEY_THERMAL_STATE = "thermal_limiter_state";
++    private static final String KEY_THERMAL_BOOT = "thermal_limiter_boot";
+ 
+     public static final String KEY_TEMP_WARM = "thermal_limiter_temp_warm";
+     public static final String KEY_TEMP_HIGH = "thermal_limiter_temp_high";
+@@ -55,36 +59,18 @@
+     public static final int TEMP_MIN = 35;
+     public static final int TEMP_MAX = 60;
+ 
+-    private static final String BATTERY_TEMP = "/sys/class/power_supply/battery/temp";
+-
+-    private static final String CPU_LITTLE_MAX_FREQ = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq";
+-    private static final String[] CPU_LITTLE_CORES = {"cpu0", "cpu1", "cpu2", "cpu3"};
+-    private static final String CPU_MID_MAX_FREQ = "/sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq";
+-    private static final String[] CPU_MID_CORES = {"cpu4", "cpu5", "cpu6"};
+-    private static final String CPU_PRIME_MAX_FREQ = "/sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq";
+-    private static final String[] CPU_PRIME_CORES = {"cpu7"};
+-
+-    private static final String GPU_MAX_FREQ = "/sys/class/kgsl/kgsl-3d0/max_gpuclk";
+-
+-    private static final String CPU_LITTLE_FREQ_NORMAL = "1804800";
+-    private static final String CPU_LITTLE_FREQ_WARM = "1555200";
+-    private static final String CPU_LITTLE_FREQ_HIGH = "1324800";
+-    private static final String CPU_LITTLE_FREQ_CRITICAL = "1132800";
+-
+-    private static final String CPU_MID_FREQ_NORMAL = "2496000";
+-    private static final String CPU_MID_FREQ_WARM = "2092800";
+-    private static final String CPU_MID_FREQ_HIGH = "1881600";
+-    private static final String CPU_MID_FREQ_CRITICAL = "1555200";
+-
+-    private static final String CPU_PRIME_FREQ_NORMAL = "2995200";
+-    private static final String CPU_PRIME_FREQ_WARM = "2649600";
+-    private static final String CPU_PRIME_FREQ_HIGH = "2361600";
+-    private static final String CPU_PRIME_FREQ_CRITICAL = "1996800";
+-
+-    private static final String GPU_FREQ_NORMAL = "900000000";
+-    private static final String GPU_FREQ_WARM = "710000000";
+-    private static final String GPU_FREQ_HIGH = "515000000";
+-    private static final String GPU_FREQ_CRITICAL = "364000000";
++    // CPUs 0-3, 4-6 and 7 share a policy. Use one writer per policy. The two
++    // old warm caps (2092800 and 2649600) fall between supported OPPs on Pong.
++    private static final String CPU_BASE = "/sys/devices/system/cpu/cpufreq/";
++    private static final FrequencyCap LITTLE = new FrequencyCap(
++            CPU_BASE + "policy0/scaling_max_freq", 1555200, 1324800, 1132800);
++    private static final FrequencyCap MID = new FrequencyCap(
++            CPU_BASE + "policy4/scaling_max_freq", 1996800, 1881600, 1555200);
++    private static final FrequencyCap PRIME = new FrequencyCap(
++            CPU_BASE + "policy7/scaling_max_freq", 2592000, 2361600, 1996800);
++    private static final FrequencyCap GPU = new FrequencyCap(
++            "/sys/class/kgsl/kgsl-3d0/max_gpuclk", 710000000, 515000000, 364000000);
++    private static final FrequencyCap[] CAPS = {LITTLE, MID, PRIME, GPU};
+ 
+     public static final int STATE_NORMAL = 0;
+     public static final int STATE_WARM = 1;
+@@ -93,6 +79,7 @@
+ 
+     private static final int INTERVAL_IDLE = 4000;
+     private static final int INTERVAL_SCREEN_OFF = 30000;
++    private static final int INTERVAL_RETRY = 1000;
+ 
+     private static Handler mHandler;
+     private static Runnable mThermalMonitor;
+@@ -105,35 +92,8 @@
+     private static String mThrottledPackage;
+     private static volatile boolean mInteractive = true;
+ 
+-    private static String mLittleCeiling;
+-    private static String mMidCeiling;
+-    private static String mPrimeCeiling;
+-
+     public static boolean isSupported() {
+-        if (!FileUtils.isFileReadable(BATTERY_TEMP)) {
+-            Log.e(TAG, "Battery temperature path not readable");
+-            return false;
+-        }
+-
+-        boolean cpuSupported = FileUtils.fileWritable(CPU_LITTLE_MAX_FREQ) &&
+-                               FileUtils.fileWritable(CPU_MID_MAX_FREQ) &&
+-                               FileUtils.fileWritable(CPU_PRIME_MAX_FREQ);
+-
+-        if (!cpuSupported) {
+-            Log.w(TAG, "CPU frequency control not available");
+-            return false;
+-        }
+-
+-        boolean gpuSupported = FileUtils.fileWritable(GPU_MAX_FREQ);
+-        if (gpuSupported) {
+-            Log.i(TAG, "GPU throttling enabled");
+-        } else {
+-            if (FileUtils.isFileReadable(GPU_MAX_FREQ)) {
+-                Log.w(TAG, "GPU path exists but not writable");
+-            }
+-        }
+-
+-        return true;
++        return LITTLE.isAvailable() && MID.isAvailable() && PRIME.isAvailable();
+     }
+ 
+     public static void startMonitoring(Context context) {
+@@ -145,7 +105,7 @@
+         mPrefs = PreferenceManager.getDefaultSharedPreferences(mContext);
+         mIsMonitoring = true;
+         mHandler = new Handler(Looper.getMainLooper());
+-        cacheClusterCeilings();
++        restoreMonitorState();
+         seedInteractiveState();
+ 
+         mThermalMonitor = new Runnable() {
+@@ -175,8 +135,7 @@
+ 
+         unregisterScreenReceiver();
+         unregisterTaskStackListener();
+-        resetFrequencies();
+-        mThrottledPackage = null;
++        releaseThrottle();
+         ThermalLimiterTileService.refreshTile();
+         mContext = null;
+         mPrefs = null;
+@@ -201,20 +160,23 @@
+         }
+ 
+         mThrottledPackage = foreground;
+-        final int temperature = getBatteryTemperature();
++        final Integer temperature = getBatteryTemperature();
++        if (temperature == null) {
++            // A missing sample is not a transition to NORMAL. Do not loosen a cap.
++            updateCaps(mCurrentThermalState, false);
++            return INTERVAL_RETRY;
++        }
+         adjustFrequencies(temperature);
+         return getPollingInterval(temperature);
+     }
+ 
+     private static void releaseThrottle() {
+-        if (mCurrentThermalState == STATE_NORMAL) {
+-            mThrottledPackage = null;
+-            return;
+-        }
+-        Log.i(TAG, "Left " + mThrottledPackage + ", releasing throttle");
+         mThrottledPackage = null;
+-        resetFrequencies();
+-        ThermalLimiterTileService.refreshTile();
++        final boolean wasThrottled = mCurrentThermalState != STATE_NORMAL;
++        updateCaps(STATE_NORMAL, true);
++        if (wasThrottled) {
++            ThermalLimiterTileService.refreshTile();
++        }
+     }
+ 
+     private static String getForegroundPackage() {
+@@ -331,54 +293,128 @@
+         return new int[] {warm * 10, high * 10, critical * 10};
+     }
+ 
+-    private static void cacheClusterCeilings() {
+-        mLittleCeiling = readClusterCeiling(CPU_LITTLE_CORES[0], CPU_LITTLE_FREQ_NORMAL);
+-        mMidCeiling = readClusterCeiling(CPU_MID_CORES[0], CPU_MID_FREQ_NORMAL);
+-        mPrimeCeiling = readClusterCeiling(CPU_PRIME_CORES[0], CPU_PRIME_FREQ_NORMAL);
+-    }
+-
+-    private static String readClusterCeiling(String core, String fallback) {
+-        final String path = "/sys/devices/system/cpu/" + core + "/cpufreq/cpuinfo_max_freq";
+-        if (!FileUtils.isFileReadable(path)) {
+-            return fallback;
+-        }
+-        final String value = FileUtils.readOneLine(path);
+-        if (value == null) {
+-            return fallback;
+-        }
++    private static void restoreMonitorState() {
++        // A process restart can leave sysfs limits in place. A reboot cannot.
++        final int boot = Settings.Global.getInt(
++                mContext.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
++        final boolean sameBoot = boot >= 0 && boot == mPrefs.getInt(KEY_THERMAL_BOOT, -1);
++        mCurrentThermalState = sameBoot ? Math.max(STATE_NORMAL, Math.min(STATE_CRITICAL,
++                mPrefs.getInt(KEY_THERMAL_STATE, STATE_NORMAL))) : STATE_NORMAL;
++        SharedPreferences.Editor editor = mPrefs.edit();
++        editor.putInt(KEY_THERMAL_BOOT, boot).putInt(KEY_THERMAL_STATE, mCurrentThermalState);
++        for (FrequencyCap cap : CAPS) {
++            cap.restore(sameBoot, editor);
++        }
++        editor.apply();
++    }
++
++    private static void updateCaps(int state, boolean canRelax) {
++        SharedPreferences.Editor editor = mPrefs.edit();
++        boolean changed = false;
++        for (FrequencyCap cap : CAPS) {
++            changed |= cap.update(state, canRelax, editor);
++        }
++        if (state != mCurrentThermalState || changed) {
++            mCurrentThermalState = state;
++            editor.putInt(KEY_THERMAL_STATE, state).apply();
++        }
++    }
++
++    private static final class FrequencyCap {
++        private final String path;
++        private final int[] limits;
++        private int previous;
++        private int applied;
++
++        FrequencyCap(String path, int warm, int high, int critical) {
++            this.path = path;
++            limits = new int[] {Integer.MAX_VALUE, warm, high, critical};
++        }
++
++        boolean isAvailable() {
++            return FileUtils.isFileReadable(path) && FileUtils.fileWritable(path);
++        }
++
++        void restore(boolean sameBoot, SharedPreferences.Editor editor) {
++            previous = sameBoot ? mPrefs.getInt(path + ".previous", 0) : 0;
++            applied = sameBoot ? mPrefs.getInt(path + ".applied", 0) : 0;
++            if (previous <= applied || (applied != limits[STATE_WARM]
++                    && applied != limits[STATE_HIGH] && applied != limits[STATE_CRITICAL])) {
++                clear(editor);
++            }
++        }
++
++        private void clear(SharedPreferences.Editor editor) {
++            previous = applied = 0;
++            editor.remove(path + ".previous").remove(path + ".applied");
++        }
++
++        boolean update(int state, boolean canRelax, SharedPreferences.Editor editor) {
++            if ((state == STATE_NORMAL && applied == 0) || !isAvailable()) {
++                return false;
++            }
++            final String value = FileUtils.readOneLine(path);
++            if (value == null) return false;
++            final int current;
++            try {
++                current = Integer.parseInt(value.trim());
++            } catch (NumberFormatException e) {
++                Log.w(TAG, "Invalid frequency at " + path + ": " + value);
++                return false;
++            }
++            if (current <= 0) return false;
++
++            // Power HAL may have changed the same node. Never restore a stale
++            // maximum over another writer's lower ceiling.
++            boolean changed = false;
++            if (applied != 0 && current != applied) {
++                clear(editor);
++                changed = true;
++            }
++            final int baseline = applied == 0 ? current : previous;
++            final int target = Math.min(limits[state], baseline);
++            if (target == current || (target > current && !canRelax)) return changed;
++            if (!FileUtils.writeValue(path, Integer.toString(target))) return changed;
++
++            if (target == baseline) {
++                clear(editor);
++            } else {
++                previous = baseline;
++                applied = target;
++                editor.putInt(path + ".previous", previous).putInt(path + ".applied", applied);
++            }
++            return true;
++        }
++    }
++
++    private static Integer getBatteryTemperature() {
++        if (mContext == null) {
++            Log.e(TAG, "Failed to read battery temperature");
++            return null;
++        }
++
+         try {
+-            final int freq = Integer.parseInt(value.trim());
+-            if (freq > 0) {
+-                return String.valueOf(freq);
+-            }
+-        } catch (NumberFormatException e) {
+-            Log.w(TAG, "Unparseable cpuinfo_max_freq for " + core + ": " + value);
+-        }
+-        return fallback;
+-    }
+-
+-    private static int getBatteryTemperature() {
+-        String tempStr = FileUtils.readOneLine(BATTERY_TEMP);
+-        if (tempStr == null) {
+-            Log.e(TAG, "Failed to read battery temperature");
+-            return 0;
+-        }
+-        try {
+-            int temp = Integer.parseInt(tempStr.trim());
+-
+-            if (temp > 1000) {
+-                temp = temp / 10;
+-            }
+-
+-            if (temp < 0 || temp > 800) {
+-                Log.w(TAG, "Invalid temperature reading: " + temp);
+-                return 0;
++            IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
++            Intent batteryStatus = mContext.registerReceiver(null, filter);
++
++            if (batteryStatus == null
++                    || !batteryStatus.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false)) {
++                Log.e(TAG, "Failed to get battery temperature from battery status");
++                return null;
++            }
++
++            int temp = batteryStatus.getIntExtra(
++                    BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
++
++            if (temp < -400 || temp > 800) {
++                Log.w(TAG, "Ignored suspicious temperature reading: " + temp);
++                return null;
+             }
+ 
+             return temp;
+-        } catch (NumberFormatException e) {
++        } catch (RuntimeException e) {
+             Log.e(TAG, "Failed to read battery temperature", e);
+-            return 0;
++            return null;
+         }
+     }
+ 
+@@ -390,120 +426,41 @@
+         return 3000;
+     }
+ 
+-    private static void setClusterFrequency(String[] cores, String frequency) {
+-        for (String core : cores) {
+-            String cpuPath = "/sys/devices/system/cpu/" + core + "/cpufreq/scaling_max_freq";
+-            if (FileUtils.fileWritable(cpuPath)) {
+-                FileUtils.writeValue(cpuPath, frequency);
+-            }
+-        }
+-    }
+-
+     private static void showToast(String message) {
+         if (mContext != null) {
+             mHandler.post(() -> Toast.makeText(mContext, message, Toast.LENGTH_SHORT).show());
+         }
+     }
+ 
+-    private static void enforceClusterCeiling(String[] cores, String frequency) {
+-        for (String core : cores) {
+-            enforceFrequencyCeiling("/sys/devices/system/cpu/" + core
+-                    + "/cpufreq/scaling_max_freq", frequency);
+-        }
+-    }
+-
+-    private static void enforceFrequencyCeiling(String path, String frequency) {
+-        if (!FileUtils.fileWritable(path)) {
+-            return;
+-        }
+-        final String current = FileUtils.readOneLine(path);
+-        try {
+-            if (current != null && Long.parseLong(current.trim()) <= Long.parseLong(frequency)) {
+-                return;
+-            }
+-        } catch (NumberFormatException e) {
+-            Log.w(TAG, "Invalid frequency at " + path + ": " + current);
+-        }
+-        FileUtils.writeValue(path, frequency);
+-    }
+-
+     private static void adjustFrequencies(int temperature) {
+         final int[] thresholds = getThresholds();
+-
+-        int newState = STATE_NORMAL;
+-        String littleFreq = mLittleCeiling;
+-        String midFreq = mMidCeiling;
+-        String primeFreq = mPrimeCeiling;
+-        String gpuFreq = GPU_FREQ_NORMAL;
+-        String stateName = "NORMAL";
+-
++        final int newState;
++        final String stateName;
+         if (temperature >= thresholds[2]) {
+             newState = STATE_CRITICAL;
+-            littleFreq = CPU_LITTLE_FREQ_CRITICAL;
+-            midFreq = CPU_MID_FREQ_CRITICAL;
+-            primeFreq = CPU_PRIME_FREQ_CRITICAL;
+-            gpuFreq = GPU_FREQ_CRITICAL;
+             stateName = "CRITICAL";
+         } else if (temperature >= thresholds[1]) {
+             newState = STATE_HIGH;
+-            littleFreq = CPU_LITTLE_FREQ_HIGH;
+-            midFreq = CPU_MID_FREQ_HIGH;
+-            primeFreq = CPU_PRIME_FREQ_HIGH;
+-            gpuFreq = GPU_FREQ_HIGH;
+             stateName = "HIGH";
+         } else if (temperature >= thresholds[0]) {
+             newState = STATE_WARM;
+-            littleFreq = CPU_LITTLE_FREQ_WARM;
+-            midFreq = CPU_MID_FREQ_WARM;
+-            primeFreq = CPU_PRIME_FREQ_WARM;
+-            gpuFreq = GPU_FREQ_WARM;
+             stateName = "WARM";
+-        }
+-
+-        if (newState != mCurrentThermalState) {
+-            mCurrentThermalState = newState;
+-
+-            setClusterFrequency(CPU_LITTLE_CORES, littleFreq);
+-            setClusterFrequency(CPU_MID_CORES, midFreq);
+-            setClusterFrequency(CPU_PRIME_CORES, primeFreq);
+-
+-            if (FileUtils.fileWritable(GPU_MAX_FREQ)) {
+-                FileUtils.writeValue(GPU_MAX_FREQ, gpuFreq);
+-            }
+-
++        } else {
++            newState = STATE_NORMAL;
++            stateName = "NORMAL";
++        }
++
++        final boolean stateChanged = newState != mCurrentThermalState;
++        updateCaps(newState, true);
++        if (stateChanged) {
+             float tempCelsius = temperature / 10.0f;
+-            Log.i(TAG, String.format("%s | Temp: %.1f°C | State: %s | Little: %s Mid: %s Prime: %s GPU: %s",
+-                mThrottledPackage, tempCelsius, stateName,
+-                littleFreq, midFreq, primeFreq, gpuFreq));
+-
++            Log.i(TAG, String.format("%s | Temp: %.1f°C | Requested: %s",
++                    mThrottledPackage, tempCelsius, stateName));
+             if (newState > STATE_NORMAL) {
+-                String toastMessage = String.format("Thermal Throttling: %s (%.1f°C)", stateName, tempCelsius);
+-                showToast(toastMessage);
+-            }
+-
++                showToast(String.format("Thermal Throttling: %s (%.1f°C)", stateName, tempCelsius));
++            }
+             ThermalLimiterTileService.updateTileState(stateName, tempCelsius);
+-        } else if (newState > STATE_NORMAL) {
+-            enforceClusterCeiling(CPU_LITTLE_CORES, littleFreq);
+-            enforceClusterCeiling(CPU_MID_CORES, midFreq);
+-            enforceClusterCeiling(CPU_PRIME_CORES, primeFreq);
+-            enforceFrequencyCeiling(GPU_MAX_FREQ, gpuFreq);
+-        }
+-    }
+-
+-    private static void resetFrequencies() {
+-        setClusterFrequency(CPU_LITTLE_CORES,
+-                mLittleCeiling != null ? mLittleCeiling : CPU_LITTLE_FREQ_NORMAL);
+-        setClusterFrequency(CPU_MID_CORES,
+-                mMidCeiling != null ? mMidCeiling : CPU_MID_FREQ_NORMAL);
+-        setClusterFrequency(CPU_PRIME_CORES,
+-                mPrimeCeiling != null ? mPrimeCeiling : CPU_PRIME_FREQ_NORMAL);
+-
+-        if (FileUtils.fileWritable(GPU_MAX_FREQ)) {
+-            FileUtils.writeValue(GPU_MAX_FREQ, GPU_FREQ_NORMAL);
+-        }
+-
+-        mCurrentThermalState = STATE_NORMAL;
+-        Log.i(TAG, "Frequencies reset to normal");
++        }
+     }
+ 
+     private static boolean isInteractive() {

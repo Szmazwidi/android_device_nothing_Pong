@@ -1,0 +1,89 @@
+diff --git a/recovery_ui/screen_ui.cpp b/recovery_ui/screen_ui.cpp
+index 2702b485..af24980c 100644
+--- a/recovery_ui/screen_ui.cpp
++++ b/recovery_ui/screen_ui.cpp
+@@ -152,12 +152,10 @@ int TextMenu::Select(int sel) {
+ }
+ 
+ int TextMenu::SelectVisible(int relative_sel) {
+-  int sel = relative_sel;
+-  if (menu_start_ > 0) {
+-    sel += menu_start_;
++  if (relative_sel < 0 || static_cast<size_t>(relative_sel) >= MenuEnd() - MenuStart()) {
++    return Device::kNoAction;
+   }
+-
+-  return Select(sel);
++  return Select(MenuStart() + relative_sel);
+ }
+ 
+ int TextMenu::Scroll(int updown) {
+@@ -871,6 +869,10 @@ void ScreenRecoveryUI::draw_screen_locked() {
+   draw_battery_capacity_locked();
+ }
+ 
++static Point BackIconOrigin(int logo_x, int logo_height, int margin, int width, int height) {
++  return Point(logo_x / 2 - width / 2, margin + logo_height - logo_height / 2 - height / 2);
++}
++
+ // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
+ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
+     const std::vector<std::string>& help_message) {
+@@ -887,10 +889,9 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
+     if (!menu_->IsMain()) {
+       auto icon_w = gr_get_width(back_icon_.get());
+       auto icon_h = gr_get_height(back_icon_.get());
+-      auto icon_x = centered_x / 2 - icon_w / 2;
+-      auto icon_y = y - logo_height / 2 - icon_h / 2;
++      const auto icon = BackIconOrigin(centered_x, logo_height, margin_height_, icon_w, icon_h);
+       gr_blit(back_icon_sel_ && menu_->selection() == -1 ? back_icon_sel_.get() : back_icon_.get(),
+-              0, 0, icon_w, icon_h, icon_x, icon_y);
++              0, 0, icon_w, icon_h, icon.x(), icon.y());
+     }
+ 
+     int x = margin_width_ + kMenuIndent;
+@@ -935,7 +936,8 @@ void ScreenRecoveryUI::draw_battery_capacity_locked() {
+ 
+   int x;
+   // Sit on the title row, under the logo, inset the same way as the menu.
+-  int y = margin_height_ + gr_get_height(lineage_logo_.get());
++  const auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
++  int y = margin_height_ + gr_get_height(logo.get());
+   int icon_x, icon_y, icon_h, icon_w;
+ 
+   // Battery status
+@@ -1571,8 +1573,7 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
+   // Correct position for touch rotation
+   switch (gr_touch_rotation()) {
+     case GRRotation::NONE:
+-      point.x(ScreenWidth() * scaleX);
+-      point.y(ScreenHeight() * scaleY);
++      point = p;
+       break;
+     case GRRotation::RIGHT:
+       point.x(ScreenWidth() * scaleY);
+@@ -1597,16 +1598,14 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
+   if (menu_) {
+     if (!menu_->IsMain()) {
+       // Back arrow hitbox
+-      const static int logo_width = gr_get_width(lineage_logo_.get());
+-      const static int logo_height = gr_get_height(lineage_logo_.get());
+-      const static int icon_w = gr_get_width(back_icon_.get());
+-      const static int icon_h = gr_get_height(back_icon_.get());
+-      const static int centered_x = ScreenWidth() / 2 - logo_width / 2;
+-      const static int icon_x = centered_x / 2 - icon_w / 2;
+-      const static int icon_y = margin_height_ + logo_height / 2 - icon_h / 2;
+-
+-      if (point.x() >= icon_x && point.x() <= icon_x + icon_w &&
+-          point.y() >= icon_y && point.y() <= icon_y + icon_h) {
++      const auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
++      const int icon_w = gr_get_width(back_icon_.get());
++      const int icon_h = gr_get_height(back_icon_.get());
++      const int logo_x = ScreenWidth() / 2 - gr_get_width(logo.get()) / 2;
++      const auto icon = BackIconOrigin(logo_x, gr_get_height(logo.get()), margin_height_,
++                                       icon_w, icon_h);
++      if (point.x() >= icon.x() && point.x() < icon.x() + icon_w &&
++          point.y() >= icon.y() && point.y() < icon.y() + icon_h) {
+         return Device::kGoBack;
+       }
+     }

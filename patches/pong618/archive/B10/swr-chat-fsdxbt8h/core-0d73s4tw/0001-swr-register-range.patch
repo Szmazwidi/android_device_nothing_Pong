@@ -1,0 +1,20 @@
+--- a/av580/qcom/opensource/audio-kernel/soc/regmap-swr.c
++++ b/av580/qcom/opensource/audio-kernel/soc/regmap-swr.c
+@@ -41,6 +41,8 @@
+ 		return -EINVAL;
+ 	}
+ 	reg_addr = get_unaligned((const u16 *)reg);
++	if (val_len > 0x10000UL - reg_addr)
++		return -EINVAL;
+ 	for (i = 0; i < val_len; i++) {
+ 		u8 value = ((const u8 *)val)[i];
+ 
+@@ -131,6 +133,8 @@
+ 		return -EINVAL;
+ 	}
+ 	reg_addr = get_unaligned((const u16 *)reg);
++	if (val_size > 0x10000UL - reg_addr)
++		return -EINVAL;
+ 	ret = swr_read(swr, swr->dev_num, reg_addr, val, val_size);
+ 	if (ret < 0)
+ 		dev_err(dev, "%s: codec reg 0x%x read failed %d\n",

@@ -1,0 +1,25 @@
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -82,7 +82,7 @@
+     androidboot.memcg=1 \
+     androidboot.usbcontroller=a600000.dwc3
+ 
+-# Kernel version: use the PANEL178 bank for 6.18 or build 5.10 from source.
++# Kernel version: use the signed Goodix195 module bank for 6.18 or build 5.10 from source.
+ TARGET_PONG_KERNEL ?= 6.18
+ 
+ TARGET_KERNEL_CLANG_VERSION := r563880c
+@@ -103,10 +103,10 @@
+     vendor/debugfs.config
+ 
+ ifeq ($(TARGET_PONG_KERNEL),6.18)
+-PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-panel178
++PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-goodix195
+ KERNEL_PREBUILT_DIR := $(PONG_618_PREBUILT_DIR)
+-# Both banks use the R7 UCSI init and separate early and late module options.
+-PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-media125
++# R7 banks use the R7 UCSI init and separate early and late module options.
++PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
+ ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+ ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/Image),)
+ $(error Missing 6.18 kernel inputs in $(KERNEL_PREBUILT_DIR))

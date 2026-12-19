@@ -1,0 +1,31 @@
+--- a/core/java/android/view/FrameQueueRecovery.java
++++ b/core/java/android/view/FrameQueueRecovery.java
+@@ -10,6 +10,10 @@
+     private static final long COOLDOWN_NS = 500_000_000L;
+     private static final long WINDOW_NS = 5_000_000_000L;
+     private final long[] mLastCorrections = new long[4];
++    // Do not repeatedly spend the same period of headroom during a continuous
++    // 120 Hz animation. A focus, timing or generation reset alone is not idle.
++    private long mLastEligible;
++    private boolean mSpentAt120;
+     private int mNext;
+     private long mAfter;
+     private int mGeneration;
+@@ -107,6 +111,9 @@
+         mLastId = id;
+         mLastTarget = target;
+         final long now = System.nanoTime();
++        if (now - mLastEligible >= COOLDOWN_NS) mSpentAt120 = false;
++        mLastEligible = now;
++        if (period == 8_333_333L && mSpentAt120) return false;
+         if (now < mAfter || target < now || target - now > 4 * period) {
+             mCount = 0;
+             return false;
+@@ -119,6 +126,7 @@
+                             || now - mLastCorrections[mNext] >= WINDOW_NS);
+             mCount = 0;
+             if (recover) {
++                if (period == 8_333_333L) mSpentAt120 = true;
+                 mLastCorrections[mNext] = now;
+                 mNext = (mNext + 1) % mLastCorrections.length;
+                 mAfter = now + COOLDOWN_NS;

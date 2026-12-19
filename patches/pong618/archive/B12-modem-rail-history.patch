@@ -1,0 +1,63 @@
+diff --git a/core/java/com/android/internal/os/BatteryStatsHistory.java b/core/java/com/android/internal/os/BatteryStatsHistory.java
+index c4be6891977f..68e33c7c443e 100644
+--- a/core/java/com/android/internal/os/BatteryStatsHistory.java
++++ b/core/java/com/android/internal/os/BatteryStatsHistory.java
+@@ -1242,6 +1242,15 @@ public class BatteryStatsHistory {
+         }
+     }
+ 
++    /** Records charge measured on the cellular modem rail, in mAh. */
++    public void recordModemConsumedCharge(long elapsedRealtimeMs, long uptimeMs,
++            double monitoredRailChargeMah) {
++        synchronized (this) {
++            mHistoryCur.modemRailChargeMah += monitoredRailChargeMah;
++            writeHistoryItem(elapsedRealtimeMs, uptimeMs);
++        }
++    }
++
+     /**
+      * Records a wakelock start event.
+      */
+diff --git a/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java b/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+index 2746d50ea21d..bc92ed43a24a 100644
+--- a/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
++++ b/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+@@ -11784,7 +11784,7 @@ public class BatteryStatsImpl extends BatteryStats {
+                             (long) (mTmpRailStats.getCellularTotalEnergyUseduWs() / opVolt);
+                     mModemActivity.getMonitoredRailChargeConsumedMaMs().addCountLocked(
+                             monitoredRailChargeConsumedMaMs);
+-                    mHistory.recordWifiConsumedCharge(elapsedRealtimeMs, uptimeMs,
++                    mHistory.recordModemConsumedCharge(elapsedRealtimeMs, uptimeMs,
+                             (monitoredRailChargeConsumedMaMs / MILLISECONDS_IN_HOUR));
+                     mTmpRailStats.resetCellularTotalEnergyUsed();
+                 }
+diff --git a/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsHistoryTest.java b/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsHistoryTest.java
+index 22769391f2b4..f0ed7c1ad6ba 100644
+--- a/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsHistoryTest.java
++++ b/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsHistoryTest.java
+@@ -145,6 +145,25 @@ public class BatteryStatsHistoryTest {
+         mHistoryPrinter = new BatteryStats.HistoryPrinter(TimeZone.getTimeZone("GMT"), 0);
+     }
+ 
++    @Test
++    public void wifiAndModemRailChargeAreIndependent() {
++        mHistory.recordWifiConsumedCharge(1123, 1000, 0.25);
++        mHistory.recordModemConsumedCharge(2123, 2000, 0.5);
++        mHistory.recordModemConsumedCharge(3123, 3000, 0.75);
++        mHistory.recordWifiConsumedCharge(4123, 4000, 0.125);
++
++        double modem = 0;
++        double wifi = 0;
++        for (BatteryStatsHistoryIterator iterator =
++                mHistory.iterate(0, MonotonicClock.UNDEFINED); iterator.hasNext(); ) {
++            HistoryItem item = iterator.next();
++            modem = item.modemRailChargeMah;
++            wifi = item.wifiRailChargeMah;
++        }
++        assertEquals(1.25, modem, 0.0);
++        assertEquals(0.375, wifi, 0.0);
++    }
++
+     @Test
+     public void testAtraceBinaryState1() {
+         InOrder inOrder = Mockito.inOrder(mTracer);

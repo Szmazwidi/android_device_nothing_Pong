@@ -1,0 +1,94 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -14,6 +14,7 @@
+ import android.provider.MediaStore
+ import androidx.camera.core.ImageCapture
+ import androidx.camera.video.MediaStoreOutputOptions
++import androidx.camera.video.VideoRecordEvent
+ import androidx.exifinterface.media.ExifInterface
+ import java.io.ByteArrayInputStream
+ import java.io.DataInputStream
+@@ -78,6 +79,29 @@
+             .setContentValues(contentValues)
+             .setLocation(location)
+             .build()
++    }
++
++    /**
++     * Only advertise a new MediaStore video when CameraX returned a row and data.
++     * A recording stopped by a limit, full storage or source loss can still be usable.
++     * Never delete the output here, even when the recorder reports a hard failure.
++     */
++    fun videoResultUri(event: VideoRecordEvent.Finalize): Uri? {
++        when (event.error) {
++            VideoRecordEvent.Finalize.ERROR_NONE,
++            VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED,
++            VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
++            VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE,
++            VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE -> Unit
++            else -> return null
++        }
++        if (event.recordingStats.numBytesRecorded <= 0L) return null
++
++        return event.outputResults.outputUri.takeIf { uri ->
++            uri.scheme == ContentResolver.SCHEME_CONTENT &&
++                uri.authority == MediaStore.AUTHORITY &&
++                (uri.lastPathSegment?.toLongOrNull() ?: 0L) > 0L
++        }
+     }
+ 
+     /** Only for a newly captured in-memory JPEG on Android 12 or later. */
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -1235,15 +1235,11 @@
+ 
+                     is VideoRecordEvent.Finalize -> {
+                         cameraSoundsUtils.playStopVideoRecording()
+-                        if (it.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
+-                            Log.d(
+-                                LOG_TAG,
+-                                "Video capture succeeded: ${it.outputResults.outputUri}",
+-                            )
+-
+-                            if (!inSingleCaptureMode.value) {
+-                                mediaRepository.broadcastNewVideo(it.outputResults.outputUri)
+-                            }
++                        val uri = StorageUtils.videoResultUri(it)
++                        if (uri == null) {
++                            Log.w(LOG_TAG, "No video result to publish (error ${it.error})")
++                        } else if (!inSingleCaptureMode.value) {
++                            mediaRepository.broadcastNewVideo(uri)
+                         }
+                         cameraState.value = CameraState.IDLE
+                         videoRecording.value = null
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -150,6 +150,7 @@
+ import org.lineageos.aperture.utils.PermissionsManager
+ import org.lineageos.aperture.utils.PongJpegSession
+ import org.lineageos.aperture.utils.ShortcutsUtils
++import org.lineageos.aperture.utils.StorageUtils
+ import org.lineageos.aperture.viewmodels.CameraViewModel
+ import java.io.ByteArrayInputStream
+ import java.io.IOException
+@@ -1489,14 +1490,11 @@
+                         runOnUiThread {
+                             startShutterAnimation(ShutterAnimation.VideoEnd)
+                         }
+-                        if (videoRecordEvent.error != VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
++                        StorageUtils.videoResultUri(videoRecordEvent)?.let { uri ->
+                             if (!viewModel.inSingleCaptureMode.value) {
+-                                onCapturedMedia(videoRecordEvent.outputResults.outputUri)
++                                onCapturedMedia(uri)
+                             } else {
+-                                openCapturePreview(
+-                                    videoRecordEvent.outputResults.outputUri,
+-                                    MediaType.VIDEO,
+-                                )
++                                openCapturePreview(uri, MediaType.VIDEO)
+                             }
+                         }
+                     }

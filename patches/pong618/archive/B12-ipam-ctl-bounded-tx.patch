@@ -1,0 +1,384 @@
+--- a/mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c
++++ b/mobile1073/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ctl_ipa.c
+@@ -27,6 +27,7 @@
+ 
+ #define IPA_WWAN_CONS_DESC_FIFO_SZ 256
+ #define RMNET_CTRL_QUEUE_MAX (2 * IPA_WWAN_CONS_DESC_FIFO_SZ)
++#define RMNET_CTRL_HEAD_RETRIES 3
+ 
+ struct ipa3_rmnet_ctl_cb_info {
+ 	ipa_rmnet_ctl_ready_cb ready_cb;
+@@ -62,6 +63,8 @@
+ 	struct sk_buff_head tx_queue;
+ 	u32 rmnet_ctl_pm_hdl;
+ 	u64 pm_generation; /* protected by tx_lock */
++	unsigned int head_retries;
++	bool worker_sending;
+ 	struct mutex lock;
+ 	struct workqueue_struct *wq;
+ };
+@@ -129,6 +132,7 @@
+ 	void *user_data3, void *rx_data),
+ 	void *user_data3)
+ {
++	unsigned long flags;
+ 	int ret;
+ 
+ 	/* check ipa3_ctx existed or not */
+@@ -166,12 +170,14 @@
+ 	rmnet_ctl_ipa3_ctx->cb_info.stop_cb_user_data = user_data2;
+ 	rmnet_ctl_ipa3_ctx->cb_info.rx_notify_cb = ipa_rmnet_ctl_rx_notify_cb;
+ 	rmnet_ctl_ipa3_ctx->cb_info.rx_notify_cb_user_data = user_data3;
+-	if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_NOT_REG) {
++	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++	if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_NOT_REG)
+ 		rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_REGD;
+-	} else {
+-		(*ipa_rmnet_ctl_ready_cb)(user_data1);
++	else
+ 		rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_START;
+-	}
++	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++	if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START && ipa_rmnet_ctl_ready_cb)
++		ipa_rmnet_ctl_ready_cb(user_data1);
+ 	mutex_unlock(&rmnet_ctl_ipa3_ctx->lock);
+ 	IPADBG("rmnet_ctl registered successfually\n");
+ 	return 0;
+@@ -188,6 +194,9 @@
+ 	unsigned long flags;
+ 
+ 	cancel_delayed_work_sync(&rmnet_ctl_wakeup_work);
++	spin_lock_irqsave(&ctx->tx_lock, flags);
++	ctx->head_retries = 0;
++	spin_unlock_irqrestore(&ctx->tx_lock, flags);
+ 	while ((skb = skb_dequeue(&ctx->tx_queue))) {
+ 		spin_lock_irqsave(&ctx->tx_lock, flags);
+ 		ctx->stats.tx_pkt_dropped++;
+@@ -251,6 +260,7 @@
+ int ipa3_setup_apps_low_lat_cons_pipe(bool rmnet_config,
+ 	struct rmnet_ingress_param *ingress_param)
+ {
++	unsigned long flags;
+ 	struct ipa_sys_connect_params *ipa_low_lat_ep_cfg;
+ 	int ret = 0;
+ 	int ep_idx;
+@@ -340,23 +350,17 @@
+ 		IPADBG("Low lat pipe setup fails\n");
+ 		return ret;
+ 	}
++	mutex_lock(&rmnet_ctl_ipa3_ctx->lock);
+ 	rmnet_ctl_ipa3_ctx->pipe_state |= IPA_RMNET_CTL_PIPE_RX_READY;
+-	if (rmnet_ctl_ipa3_ctx->cb_info.ready_cb) {
+-		(*(rmnet_ctl_ipa3_ctx->cb_info.ready_cb))
+-			(rmnet_ctl_ipa3_ctx->cb_info.ready_cb_user_data);
+-	}
+-	/*
+-	 * if no ready_cb yet, which means rmnet_ctl not
+-	 * register to IPA, we will move state to pipe
+-	 * ready and will wait for register event
+-	 * coming and move to start state.
+-	 * The ready_cb will called from regsiter itself.
+-	 */
+-	mutex_lock(&rmnet_ctl_ipa3_ctx->lock);
++	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 	if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_NOT_REG)
+ 		rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_PIPE_READY;
+ 	else
+ 		rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_START;
++	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++	if (rmnet_ctl_ipa3_ctx->cb_info.ready_cb)
++		rmnet_ctl_ipa3_ctx->cb_info.ready_cb(
++			rmnet_ctl_ipa3_ctx->cb_info.ready_cb_user_data);
+ 	mutex_unlock(&rmnet_ctl_ipa3_ctx->lock);
+ 
+ 	return 0;
+@@ -446,39 +450,36 @@
+ 
+ int ipa3_teardown_apps_low_lat_pipes(void)
+ {
++	struct rmnet_ctl_ipa3_context *ctx = rmnet_ctl_ipa3_ctx;
+ 	unsigned long flags;
+ 	int ret = 0;
+ 
+-	if (rmnet_ctl_ipa3_ctx->state != IPA_RMNET_CTL_PIPE_READY &&
+-		rmnet_ctl_ipa3_ctx->state != IPA_RMNET_CTL_START &&
+-		rmnet_ctl_ipa3_ctx->pipe_state == IPA_RMNET_CTL_PIPE_NOT_READY) {
+-		IPAERR("rmnet_ctl in bad state %d\n",
+-			rmnet_ctl_ipa3_ctx->state);
++	mutex_lock(&ctx->lock);
++	if (ctx->state != IPA_RMNET_CTL_PIPE_READY &&
++	    ctx->state != IPA_RMNET_CTL_START &&
++	    ctx->pipe_state == IPA_RMNET_CTL_PIPE_NOT_READY) {
++		mutex_unlock(&ctx->lock);
+ 		return -EFAULT;
+ 	}
+-	if (rmnet_ctl_ipa3_ctx->pipe_state == IPA_RMNET_CTL_PIPE_READY ||
+-		rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START) {
+-		if (rmnet_ctl_ipa3_ctx->cb_info.stop_cb) {
+-			(*(rmnet_ctl_ipa3_ctx->cb_info.stop_cb))
+-				(rmnet_ctl_ipa3_ctx->cb_info.stop_cb_user_data);
+-		} else {
+-			IPAERR("Invalid stop_cb\n");
+-			return -EFAULT;
+-		}
+-		mutex_lock(&rmnet_ctl_ipa3_ctx->lock);
+-		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-		if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_PIPE_READY)
+-			rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_NOT_REG;
+-		else if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START)
+-			rmnet_ctl_ipa3_ctx->state = IPA_RMNET_CTL_REGD;
+-		rmnet_ctl_ipa3_ctx->pm_generation++;
+-		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
++
++	/* PIPE_READY is a channel state, not the RX-only pipe mask. */
++	if (ctx->state == IPA_RMNET_CTL_PIPE_READY ||
++	    ctx->state == IPA_RMNET_CTL_START) {
++		spin_lock_irqsave(&ctx->tx_lock, flags);
++		if (ctx->state == IPA_RMNET_CTL_PIPE_READY)
++			ctx->state = IPA_RMNET_CTL_NOT_REG;
++		else
++			ctx->state = IPA_RMNET_CTL_REGD;
++		ctx->pm_generation++;
++		spin_unlock_irqrestore(&ctx->tx_lock, flags);
++		if (ctx->state == IPA_RMNET_CTL_REGD && ctx->cb_info.stop_cb)
++			ctx->cb_info.stop_cb(ctx->cb_info.stop_cb_user_data);
+ 		rmnet_ctl_drain_tx();
+-		if (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_REGD &&
+-		    !atomic_read(&rmnet_ctl_ipa3_ctx->stats.outstanding_pkts))
+-			ipa_pm_deferred_deactivate(rmnet_ctl_ipa3_ctx->rmnet_ctl_pm_hdl);
+-		mutex_unlock(&rmnet_ctl_ipa3_ctx->lock);
+-	}
++		if (ctx->state == IPA_RMNET_CTL_REGD &&
++		    !atomic_read(&ctx->stats.outstanding_pkts))
++			ipa_pm_deferred_deactivate(ctx->rmnet_ctl_pm_hdl);
++	}
++	mutex_unlock(&ctx->lock);
+ 	if (rmnet_ctl_ipa3_ctx->pipe_state & IPA_RMNET_CTL_PIPE_RX_READY) {
+ 		ret = ipa_teardown_sys_pipe(
+ 			rmnet_ctl_ipa3_ctx->ipa3_to_apps_low_lat_hdl);
+@@ -513,13 +514,13 @@
+ 	if (!ipa3_ctx->rmnet_ctl_enable) {
+ 		IPAERR("low lat pipe not supported\n");
+ 		kfree_skb(skb);
+-		return 0;
++		return -ENXIO;
+ 	}
+ 
+ 	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 	/* we cannot infinitely queue the packet */
+-	if (skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) >=
+-		RMNET_CTRL_QUEUE_MAX) {
++	if (skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) +
++	    rmnet_ctl_ipa3_ctx->worker_sending >= RMNET_CTRL_QUEUE_MAX) {
+ 		IPAERR("rmnet_ctl tx queue full\n");
+ 		rmnet_ctl_ipa3_ctx->stats.tx_pkt_dropped++;
+ 		rmnet_ctl_ipa3_ctx->stats.tx_byte_dropped +=
+@@ -539,11 +540,12 @@
+ 		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock,
+ 			flags);
+ 		kfree_skb(skb);
+-		return 0;
+-	}
+-
+-	/* if queue is not empty, means we still have pending wq */
+-	if (skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) != 0) {
++		return -ENETDOWN;
++	}
++
++	/* Keep the in-flight worker head ahead of new arrivals on retry. */
++	if (rmnet_ctl_ipa3_ctx->worker_sending ||
++	    skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue)) {
+ 		skb_queue_tail(&rmnet_ctl_ipa3_ctx->tx_queue, skb);
+ 		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock,
+ 			flags);
+@@ -576,7 +578,7 @@
+ 		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock,
+ 			flags);
+ 		kfree_skb(skb);
+-		return 0;
++		return ret;
+ 	}
+ 	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+ 
+@@ -590,7 +592,8 @@
+ 		if (ret == -EPIPE)
+ 			IPAERR("Low lat fatal: pipe is not valid\n");
+ 		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-		if (ret == -EPIPE || pm_generation != rmnet_ctl_ipa3_ctx->pm_generation) {
++		if (ret == -EPIPE || ret == -EINVAL || ret == -EPERM ||
++		    pm_generation != rmnet_ctl_ipa3_ctx->pm_generation) {
+ 			rmnet_ctl_ipa3_ctx->stats.tx_pkt_dropped++;
+ 			rmnet_ctl_ipa3_ctx->stats.tx_byte_dropped +=
+ 				skb->len;
+@@ -601,7 +604,7 @@
+ 			spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock,
+ 				flags);
+ 			kfree_skb(skb);
+-			return 0;
++			return ret;
+ 		}
+ 		/* A non-empty queue diverts all following packets to its tail.
+ 		 * Pair the first enqueue with the existing delayed TX worker.
+@@ -631,80 +634,91 @@
+ 
+ static void rmnet_ctl_wakeup_ipa(struct work_struct *work)
+ {
+-	int ret;
++	struct rmnet_ctl_ipa3_context *ctx = rmnet_ctl_ipa3_ctx;
++	struct sk_buff *skb;
+ 	unsigned long flags;
+-	struct sk_buff *skb;
+-	int len = 0;
+-
+-	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-	if (rmnet_ctl_ipa3_ctx->state != IPA_RMNET_CTL_START) {
+-		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-		return;
+-	}
+-	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-
+-	/* calling from WQ */
+-	ret = ipa_pm_activate_sync(rmnet_ctl_ipa3_ctx->rmnet_ctl_pm_hdl);
++	unsigned int budget;
++	int len, ret;
++
++	spin_lock_irqsave(&ctx->tx_lock, flags);
++	budget = skb_queue_len(&ctx->tx_queue);
++	if (!budget || ctx->state != IPA_RMNET_CTL_START)
++		goto unlock;
++	spin_unlock_irqrestore(&ctx->tx_lock, flags);
++
++	ret = ipa_pm_activate_sync(ctx->rmnet_ctl_pm_hdl);
++	spin_lock_irqsave(&ctx->tx_lock, flags);
+ 	if (ret) {
+-		IPAERR("[%s] fatal: ipa pm activate failed %d\n",
+-			__func__, ret);
+-		queue_delayed_work(rmnet_ctl_ipa3_ctx->wq,
+-			&rmnet_ctl_wakeup_work,
+-			msecs_to_jiffies(1));
+-		return;
+-	}
+-
+-	spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-	/* dequeue the skb */
+-	while (rmnet_ctl_ipa3_ctx->state == IPA_RMNET_CTL_START &&
+-	       skb_queue_len(&rmnet_ctl_ipa3_ctx->tx_queue) > 0) {
+-		skb = skb_dequeue(&rmnet_ctl_ipa3_ctx->tx_queue);
+-		if (skb == NULL)
++		if (ctx->state != IPA_RMNET_CTL_START)
++			goto unlock;
++		if (ret != -EINVAL && ret != -EPERM &&
++		    ctx->head_retries < RMNET_CTRL_HEAD_RETRIES) {
++			ctx->head_retries++;
++			queue_delayed_work(ctx->wq, &rmnet_ctl_wakeup_work,
++					   msecs_to_jiffies(1));
++			goto unlock;
++		}
++
++		/* The vote failed for this batch. Leave later arrivals alone. */
++		IPAERR_RL("rmnet_ctl: PM rejected queued TX: %d\n", ret);
++		ctx->head_retries = 0;
++		while (budget-- && ctx->state == IPA_RMNET_CTL_START) {
++			skb = skb_dequeue(&ctx->tx_queue);
++			if (!skb)
++				break;
++			ctx->stats.tx_pkt_dropped++;
++			ctx->stats.tx_byte_dropped += skb->len;
++			spin_unlock_irqrestore(&ctx->tx_lock, flags);
++			kfree_skb(skb);
++			spin_lock_irqsave(&ctx->tx_lock, flags);
++		}
++		if (ctx->state == IPA_RMNET_CTL_START && skb_queue_len(&ctx->tx_queue))
++			queue_delayed_work(ctx->wq, &rmnet_ctl_wakeup_work, 0);
++		goto unlock;
++	}
++
++	while (budget-- && ctx->state == IPA_RMNET_CTL_START) {
++		skb = skb_dequeue(&ctx->tx_queue);
++		if (!skb)
++			break;
++		ctx->worker_sending = true;
++		len = skb->len;
++		spin_unlock_irqrestore(&ctx->tx_lock, flags);
++		ret = ipa_tx_dp(IPA_CLIENT_APPS_WAN_LOW_LAT_PROD, skb, NULL);
++		spin_lock_irqsave(&ctx->tx_lock, flags);
++		ctx->worker_sending = false;
++		if (!ret) {
++			atomic_inc(&ctx->stats.outstanding_pkts);
++			ctx->stats.tx_pkt_sent++;
++			ctx->stats.tx_byte_sent += len;
++			ctx->head_retries = 0;
+ 			continue;
+-		len = skb->len;
+-		spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-		/*
+-		 * both data packets and command will be routed to
+-		 * IPA_CLIENT_Q6_WAN_CONS based on DMA settings
+-		 */
+-		ret = ipa_tx_dp(IPA_CLIENT_APPS_WAN_LOW_LAT_PROD, skb, NULL);
+-		if (ret) {
+-			if (ret == -EPIPE) {
+-				/* try to drain skb from queue if pipe teardown */
+-				IPAERR_RL("Low lat fatal: pipe is not valid\n");
+-				spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock,
+-					flags);
+-				rmnet_ctl_ipa3_ctx->stats.tx_pkt_dropped++;
+-				rmnet_ctl_ipa3_ctx->stats.tx_byte_dropped +=
+-					skb->len;
+-				kfree_skb(skb);
+-				continue;
+-			}
+-			spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-			skb_queue_head(&rmnet_ctl_ipa3_ctx->tx_queue, skb);
+-			spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-			goto delayed_work;
+-		}
+-
+-		atomic_inc(&rmnet_ctl_ipa3_ctx->stats.outstanding_pkts);
+-		spin_lock_irqsave(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-		rmnet_ctl_ipa3_ctx->stats.tx_pkt_sent++;
+-		rmnet_ctl_ipa3_ctx->stats.tx_byte_sent += len;
+-	}
+-	spin_unlock_irqrestore(&rmnet_ctl_ipa3_ctx->tx_lock, flags);
+-	goto out;
+-
+-delayed_work:
+-	queue_delayed_work(rmnet_ctl_ipa3_ctx->wq,
+-		&rmnet_ctl_wakeup_work,
+-		msecs_to_jiffies(1));
+-out:
+-	if (atomic_read(
+-		&rmnet_ctl_ipa3_ctx->stats.outstanding_pkts)
+-		== 0) {
+-		ipa_pm_deferred_deactivate(rmnet_ctl_ipa3_ctx->rmnet_ctl_pm_hdl);
+-	}
+-
++		}
++		if (ctx->state == IPA_RMNET_CTL_START &&
++		    ret != -EPIPE && ret != -EINVAL && ret != -EPERM &&
++		    ctx->head_retries < RMNET_CTRL_HEAD_RETRIES) {
++			ctx->head_retries++;
++			skb_queue_head(&ctx->tx_queue, skb);
++			queue_delayed_work(ctx->wq, &rmnet_ctl_wakeup_work,
++					   msecs_to_jiffies(1));
++			goto deactivate;
++		}
++
++		IPAERR_RL("rmnet_ctl: TX rejected: %d\n", ret);
++		ctx->head_retries = 0;
++		ctx->stats.tx_pkt_dropped++;
++		ctx->stats.tx_byte_dropped += len;
++		spin_unlock_irqrestore(&ctx->tx_lock, flags);
++		kfree_skb(skb);
++		spin_lock_irqsave(&ctx->tx_lock, flags);
++	}
++	if (ctx->state == IPA_RMNET_CTL_START && skb_queue_len(&ctx->tx_queue))
++		queue_delayed_work(ctx->wq, &rmnet_ctl_wakeup_work, 0);
++deactivate:
++	if (!atomic_read(&ctx->stats.outstanding_pkts))
++		ipa_pm_deferred_deactivate(ctx->rmnet_ctl_pm_hdl);
++unlock:
++	spin_unlock_irqrestore(&ctx->tx_lock, flags);
+ }
+ 
+ /**

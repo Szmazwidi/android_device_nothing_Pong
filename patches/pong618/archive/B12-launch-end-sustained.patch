@@ -1,0 +1,12 @@
+--- a/power-libperfmgr/aidl/Power.cpp
++++ b/power-libperfmgr/aidl/Power.cpp
+@@ -108,7 +108,8 @@
+             }
+             break;
+         case Mode::LAUNCH:
+-            if (mSustainedPerfModeOn) {
++            // Suppress new boosts, but let an earlier LAUNCH release its requests.
++            if (enabled && mSustainedPerfModeOn) {
+                 break;
+             }
+             [[fallthrough]];

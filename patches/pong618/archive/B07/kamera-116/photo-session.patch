@@ -1,0 +1,139 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -42,6 +42,7 @@
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.activity.viewModels
+ import androidx.appcompat.app.AppCompatActivity
++import androidx.camera.camera2.interop.Camera2CameraInfo
+ import androidx.camera.camera2.interop.CaptureRequestOptions
+ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+ import androidx.camera.core.AspectRatio
+@@ -251,15 +252,23 @@
+         focusJob = null
+     }
+ 
+-    private fun canFocus(config: CameraConfiguration.Photo): Boolean =
+-        viewModel.cameraConfiguration.replayCache.lastOrNull() === config &&
++    private fun currentPhotoPreview(config: CameraConfiguration.Photo): Boolean {
++        val info = viewModel.cameraController.cameraInfo ?: return false
++        return viewModel.isCurrentPhoto(config) &&
++            viewModel.cameraConfiguration.replayCache.lastOrNull() === config &&
+             viewModel.cameraMode.value == CameraMode.PHOTO &&
+             viewModel.cameraState.value == CameraState.IDLE &&
+             viewFinder.controller === viewModel.cameraController &&
+             viewFinder.previewStreamState.value == PreviewView.StreamState.STREAMING &&
+-            viewModel.cameraController.isTapToFocusEnabled && !previewBlurView.isVisible &&
+-            cameraOptionsJob?.isActive != true && !isFinishing && hasWindowFocus() &&
+-            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
++            info.cameraState.value?.type == CameraXCameraState.Type.OPEN &&
++            Camera2CameraInfo.from(info).cameraId == config.camera.cameraId &&
++            !previewBlurView.isVisible && cameraOptionsJob?.isActive != true &&
++            !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
++    }
++
++    private fun canFocus(config: CameraConfiguration.Photo): Boolean =
++        hasWindowFocus() && viewModel.cameraController.isTapToFocusEnabled &&
++            currentPhotoPreview(config)
+ 
+     // On Pong's main camera CameraX can send START on the previous continuous
+     // request. Switching to AUTO one frame later drops the lock immediately.
+@@ -803,27 +812,33 @@
+     }
+ 
+     private var maximumJob: Job? = null
++    private var maximumDialog: android.app.Dialog? = null
++
++    private fun dismissMaximumDialog() {
++        val old = maximumDialog
++        maximumDialog = null
++        old?.dismiss()
++    }
+ 
+     private fun maximumPhoto(): CameraConfiguration.Photo? {
+         // Only a deliberate action in the regular, unlocked camera. Never redirect a URI intent.
+         if (Build.VERSION.SDK_INT < 31 || !Build.DEVICE.equals("Pong", ignoreCase = true) ||
+             javaClass != CameraActivity::class.java || keyguardManager.isKeyguardLocked ||
+-            viewModel.inSingleCaptureMode.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+-            viewModel.cameraState.value != CameraState.IDLE || maximumJob?.isActive == true ||
+-            viewFinder.previewStreamState.value != PreviewView.StreamState.STREAMING ||
++            viewModel.inSingleCaptureMode.value || maximumJob?.isActive == true ||
+             viewModel.zoomState.value?.zoomRatio != 1f || viewModel.flashMode.value != FlashMode.OFF ||
+             checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+         ) return null
+         val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
+             ?: return null
+         return config.takeIf {
+-            it.enableHighResolution && it.photoAspectRatio == AspectRatio.RATIO_4_3 &&
++            currentPhotoPreview(it) && it.enableHighResolution && it.photoAspectRatio == AspectRatio.RATIO_4_3 &&
+                 it.photoOutputFormat == PhotoOutputFormat.JPEG && it.extensionMode == ExtensionMode.NONE &&
+                 it.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+         }
+     }
+ 
+     private fun offerMaximumJpeg(): Boolean {
++        if (!hasWindowFocus() || maximumDialog != null) return false
+         val config = maximumPhoto() ?: return false
+         val id = config.camera.cameraId
+         val manager = getSystemService(CameraManager::class.java)
+@@ -833,15 +848,24 @@
+             null
+         } catch (e: SecurityException) {
+             null
++        } catch (e: IllegalArgumentException) {
++            // The selected camera can disappear before the characteristics lookup.
++            null
+         } ?: return false
+-        MaterialAlertDialogBuilder(this)
++        cancelPendingFocus()
++        val dialog = MaterialAlertDialogBuilder(this)
+             .setTitle(getString(R.string.pong_maximum_title, size.width, size.height))
+             .setMessage(R.string.pong_maximum_summary)
+             .setNegativeButton(android.R.string.cancel, null)
+-            .setPositiveButton(R.string.pong_maximum_take) { _, _ ->
+-                if (maximumPhoto() === config) captureMaximumJpeg(manager, config)
+-            }
+-            .show()
++            .setPositiveButton(R.string.pong_maximum_take) { source, _ ->
++                if (source === maximumDialog && maximumPhoto() === config) {
++                    captureMaximumJpeg(manager, config)
++                }
++            }
++            .create()
++        dialog.setOnDismissListener { if (maximumDialog === it) maximumDialog = null }
++        maximumDialog = dialog
++        dialog.show()
+         return true
+     }
+ 
+@@ -889,6 +913,7 @@
+     }
+ 
+     override fun onPause() {
++        dismissMaximumDialog()
+         cancelPendingFocus()
+         pendingPhotoKeys.clear()
+         assistantCapturePending = false
+@@ -1762,6 +1787,7 @@
+      * Rebind cameraProvider use cases
+      */
+     private suspend fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
++        dismissMaximumDialog()
+         cancelPendingFocus()
+         require(viewModel.cameraState.value == CameraState.IDLE) {
+             "Trying to rebind camera while camera is not in IDLE state"
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -1057,6 +1057,11 @@
+      */
+     fun canRestartCamera() = cameraState.value == CameraState.IDLE
+ 
++    // The shared flow may still replay the outgoing lens in the same UI turn.
++    @JvmSynthetic
++    internal fun isCurrentPhoto(photo: CameraConfiguration.Photo) =
++        _cameraConfiguration.value === photo
++
+     /**
+      * Select another camera.
+      *

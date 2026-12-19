@@ -1,0 +1,51 @@
+--- a/health/aidl/default/ChargingControl.cpp
++++ b/health/aidl/default/ChargingControl.cpp
+@@ -10,6 +10,7 @@
+ #include <android-base/logging.h>
+ #include <android-base/strings.h>
+ #include <fstream>
++#include <unistd.h>
+ 
+ #define LOG_TAG "vendor.lineage.health-service.default"
+ 
+@@ -274,10 +275,19 @@
+ #endif
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_TOGGLE
+-    *_aidl_return = mChargingEnabledNode->supported_mode.value_or(mode);
+-#else
++    mode = mChargingEnabledNode->supported_mode.value_or(mode);
++#ifdef HEALTH_CHARGING_CONTROL_CHARGING_PATH
++    // A configured sysfs path is not a guarantee that the running kernel provides it.
++    if (access(mChargingEnabledNode->path.c_str(), R_OK | W_OK) != 0) {
++        mode &= ~static_cast<int>(ChargingControlSupportedMode::TOGGLE);
++        if (!(mode & (static_cast<int>(ChargingControlSupportedMode::LIMIT) |
++                      static_cast<int>(ChargingControlSupportedMode::DEADLINE)))) {
++            mode &= ~static_cast<int>(ChargingControlSupportedMode::BYPASS);
++        }
++    }
++#endif
++#endif
+     *_aidl_return = mode;
+-#endif
+ 
+     return ndk::ScopedAStatus::ok();
+ }
+@@ -287,10 +297,14 @@
+     getSupportedMode(&supportedMode);
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_TOGGLE
+-    bool isChargingEnabled;
+-    getChargingEnabled(&isChargingEnabled);
++    bool isChargingEnabled = false;
++    const auto status = getChargingEnabled(&isChargingEnabled);
+     dprintf(fd, "Charging control node selected: %s\n", mChargingEnabledNode->path.c_str());
+-    dprintf(fd, "Charging enabled: %s\n", isChargingEnabled ? "true" : "false");
++    if (status.isOk()) {
++        dprintf(fd, "Charging enabled: %s\n", isChargingEnabled ? "true" : "false");
++    } else {
++        dprintf(fd, "Charging enabled: unavailable\n");
++    }
+ #endif
+ 
+ #ifdef HEALTH_CHARGING_CONTROL_SUPPORTS_DEADLINE

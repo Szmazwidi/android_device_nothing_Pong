@@ -1,0 +1,30 @@
+Subject: [PATCH] interconnect: keep the debugfs test client opt-in on Pong
+
+The 6.18.66 backport aa63cb430c4b (Yichong Chen, upstream
+5ec78be95520) made debugfs_create_str() read-only. Our tree still
+opts into the debugfs test client, so its two node selectors fail at
+boot and leave the rest of the test interface unusable.
+
+Restore the upstream opt-in default. Keep the read-only graph and
+summary, the normal interconnect paths and the generic helper intact.
+This is a local policy change based on the upstream default in
+drivers/interconnect/debugfs-client.c at Linux commit
+493daf5bf2b9e931c93ef9223c840b0a6bb35474 (Yichong Chen). It does
+not backport the new optional write operations from that change.
+
+Base: c5098c7ca4d9d27b672586c244e48c56a98a1b5d
+Source: https://github.com/torvalds/linux/commit/493daf5bf2b9e931c93ef9223c840b0a6bb35474
+License: GPL-2.0-only
+---
+diff --git a/drivers/interconnect/debugfs-client.c b/drivers/interconnect/debugfs-client.c
+--- a/drivers/interconnect/debugfs-client.c
++++ b/drivers/interconnect/debugfs-client.c
+@@ -13,7 +13,7 @@
+  * configuration option for this feature.
+  * People who want to use this will need to modify the source code directly.
+  */
+-#define INTERCONNECT_ALLOW_WRITE_DEBUGFS
++#undef INTERCONNECT_ALLOW_WRITE_DEBUGFS
+ 
+ #if defined(INTERCONNECT_ALLOW_WRITE_DEBUGFS) && defined(CONFIG_DEBUG_FS)
+ 

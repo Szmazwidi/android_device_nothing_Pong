@@ -1,0 +1,503 @@
+diff --git a/app/Android.bp b/app/Android.bp
+--- a/app/Android.bp
++++ b/app/Android.bp
+@@ -10,7 +10,10 @@
+ android_app {
+     name: "Aperture",
+ 
+-    srcs: ["src/main/java/**/*.kt"],
++    srcs: [
++        "src/main/java/**/*.kt",
++        "src/main/java/org/lineageos/aperture/utils/PongJpegSession.java",
++    ],
+     resource_dirs: ["src/main/res"],
+     manifest: "src/main/AndroidManifest.xml",
+ 
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -10,11 +10,14 @@
+ import android.content.ClipData
+ import android.content.Intent
+ import android.content.pm.ActivityInfo
++import android.content.pm.PackageManager
+ import android.graphics.BitmapFactory
+ import android.graphics.Color
+ import android.graphics.Rect
+ import android.graphics.drawable.AnimatedVectorDrawable
+ import android.graphics.drawable.ColorDrawable
++import android.hardware.camera2.CameraAccessException
++import android.hardware.camera2.CameraManager
+ import android.icu.text.DecimalFormat
+ import android.net.Uri
+ import android.os.Build
+@@ -74,14 +77,21 @@
+ import coil3.request.fallback
+ import coil3.size.Scale
+ import coil3.video.VideoFrameDecoder
++import com.google.android.material.dialog.MaterialAlertDialogBuilder
+ import com.google.android.material.snackbar.Snackbar
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.guava.await
++import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.runInterruptible
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.lineageos.aperture.ext.camera2CameraControl
+ import org.lineageos.aperture.ext.flashMode
+ import org.lineageos.aperture.ext.mapToRange
+@@ -145,6 +155,7 @@
+ import java.io.InputStream
+ import kotlin.math.abs
+ import kotlin.reflect.safeCast
++import org.lineageos.aperture.utils.PongJpegSession
+ import androidx.camera.core.CameraState as CameraXCameraState
+ 
+ @androidx.annotation.OptIn(ExperimentalCamera2Interop::class, ExperimentalZeroShutterLag::class)
+@@ -518,6 +529,11 @@
+             viewModel.onVideoRecordingStateButtonPress()
+         }
+ 
++        if (Build.VERSION.SDK_INT >= 31 && Build.DEVICE.equals("Pong", ignoreCase = true) &&
++            javaClass == CameraActivity::class.java && !viewModel.inSingleCaptureMode.value
++        ) {
++            shutterButton.setOnLongClickListener { offerMaximumJpeg() }
++        }
+         shutterButton.setOnClickListener {
+             // Shutter animation
+             when (viewModel.cameraMode.value) {
+@@ -633,6 +649,96 @@
+         lifecycleScope.launch {
+             queueSetupWithCameraPermissions()
+         }
++    }
++
++    private var maximumJob: Job? = null
++
++    private fun maximumPhoto(): CameraConfiguration.Photo? {
++        // Only a deliberate action in the regular, unlocked camera. Never redirect a URI intent.
++        if (Build.VERSION.SDK_INT < 31 || !Build.DEVICE.equals("Pong", ignoreCase = true) ||
++            javaClass != CameraActivity::class.java || keyguardManager.isKeyguardLocked ||
++            viewModel.inSingleCaptureMode.value || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
++            viewModel.cameraState.value != CameraState.IDLE || maximumJob?.isActive == true ||
++            viewFinder.previewStreamState.value != PreviewView.StreamState.STREAMING ||
++            viewModel.zoomState.value?.zoomRatio != 1f || viewModel.flashMode.value != FlashMode.OFF ||
++            checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
++        ) return null
++        val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
++            ?: return null
++        return config.takeIf {
++            it.enableHighResolution && it.photoAspectRatio == AspectRatio.RATIO_4_3 &&
++                it.photoOutputFormat == PhotoOutputFormat.JPEG && it.extensionMode == ExtensionMode.NONE &&
++                it.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
++        }
++    }
++
++    private fun offerMaximumJpeg(): Boolean {
++        val config = maximumPhoto() ?: return false
++        val id = config.camera.cameraId
++        val manager = getSystemService(CameraManager::class.java)
++        val size = try {
++            PongJpegSession.supported(id, manager.getCameraCharacteristics(id))
++        } catch (e: CameraAccessException) {
++            null
++        } catch (e: SecurityException) {
++            null
++        } ?: return false
++        MaterialAlertDialogBuilder(this)
++            .setTitle(getString(R.string.pong_maximum_title, size.width, size.height))
++            .setMessage(R.string.pong_maximum_summary)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(R.string.pong_maximum_take) { _, _ ->
++                if (maximumPhoto() === config) captureMaximumJpeg(manager, config)
++            }
++            .show()
++        return true
++    }
++
++    private fun captureMaximumJpeg(manager: CameraManager, config: CameraConfiguration.Photo) {
++        if (!viewModel.rebindMutex.tryLock()) return
++        val id = config.camera.cameraId
++        val rotation = viewModel.screenRotation.value.offset
++        viewModel.cameraState.value = CameraState.TAKING_PHOTO
++        maximumJob = lifecycleScope.launch {
++            try {
++                previewBlurView.freeze()
++                previewBlurView.isVisible = true
++                viewModel.cameraController.unbind()
++                val closed = withTimeoutOrNull(4000) {
++                    config.camera.cameraXCameraState.first { it.type == CameraXCameraState.Type.CLOSED }
++                }
++                check(closed != null && !keyguardManager.isKeyguardLocked)
++                val result = runInterruptible(Dispatchers.IO) {
++                    PongJpegSession.capture(manager, id, rotation) {
++                        if (isActive) {
++                            viewModel.cameraSoundsUtils.playShutterClick()
++                            startShutterAnimation(ShutterAnimation.PhotoCapture)
++                        }
++                    }
++                }
++                check(!keyguardManager.isKeyguardLocked)
++                val uri = viewModel.saveMaximumJpeg(result.jpeg, id)
++                onCapturedMedia(uri)
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Exception) {
++                Log.e(LOG_TAG, "Maximum JPEG failed", e)
++                Toast.makeText(this@CameraActivity, R.string.pong_maximum_error, Toast.LENGTH_LONG).show()
++            } finally {
++                viewModel.cameraState.value = CameraState.IDLE
++                viewModel.rebindMutex.unlock()
++                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isFinishing &&
++                    viewModel.cameraConfiguration.replayCache.lastOrNull() === config
++                ) {
++                    bindCameraUseCases(config)
++                }
++            }
++        }
++    }
++
++    override fun onPause() {
++        maximumJob?.cancel()
++        super.onPause()
+     }
+ 
+     override fun onDestroy() {
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -58,6 +58,7 @@
+ import kotlinx.coroutines.flow.stateIn
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.withContext
+ import org.lineageos.aperture.ext.applicationContext
+ import org.lineageos.aperture.ext.broadcastReceiverFlow
+ import org.lineageos.aperture.ext.flashMode
+@@ -1024,6 +1025,17 @@
+         )
+     }
+ 
++    /** Publish only after writing the complete JPEG and applying the user's EXIF preferences. */
++    suspend fun saveMaximumJpeg(jpeg: ByteArray, id: String): Uri {
++        val mirror = id == "1" && preferencesRepository.photoFfcMirror.value
++        val gps = location.value.takeIf { saveLocation.value == true }
++        val uri = withContext(Dispatchers.IO) {
++            StorageUtils.saveMaximumJpeg(applicationContext.contentResolver, jpeg, mirror, gps)
++        }
++        mediaRepository.broadcastNewPicture(uri)
++        return uri
++    }
++
+     fun takePhoto() {
+         // Bail out if a photo is already being taken
+         if (cameraState.value == CameraState.TAKING_PHOTO) {
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -8,11 +8,13 @@
+ import android.content.ContentResolver
+ import android.content.ContentValues
+ import android.location.Location
++import android.net.Uri
+ import android.os.Build
+ import android.os.Environment
+ import android.provider.MediaStore
+ import androidx.camera.core.ImageCapture
+ import androidx.camera.video.MediaStoreOutputOptions
++import androidx.exifinterface.media.ExifInterface
+ import java.io.OutputStream
+ import java.text.SimpleDateFormat
+ import java.util.Locale
+@@ -74,6 +76,50 @@
+             .build()
+     }
+ 
++    /** Only for a newly captured in-memory JPEG on Android 12 or later. */
++    fun saveMaximumJpeg(
++        resolver: ContentResolver,
++        jpeg: ByteArray,
++        mirror: Boolean,
++        location: Location?,
++    ): Uri {
++        val timestamp = System.currentTimeMillis()
++        val values = ContentValues().apply {
++            put(MediaStore.MediaColumns.DISPLAY_NAME, getTimeString(timestamp) + ".jpg")
++            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
++            put(MediaStore.Images.Media.RELATIVE_PATH, STORAGE_DESTINATION)
++            put(MediaStore.Images.Media.DATE_TAKEN, timestamp)
++            put(MediaStore.MediaColumns.IS_PENDING, 1)
++        }
++        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
++        var published = false
++        try {
++            checkNotNull(resolver.openOutputStream(uri, "w")).use { it.write(jpeg) }
++            if (mirror || location != null) {
++                checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { fd ->
++                    val exif = ExifInterface(fd.fileDescriptor)
++                    if (mirror) {
++                        // AndroidX leaves ORIENTATION_UNDEFINED unchanged when flipping.
++                        val tag = ExifInterface.TAG_ORIENTATION
++                        if (exif.getAttributeInt(tag, 0) !in 1..8) {
++                            exif.setAttribute(tag, ExifInterface.ORIENTATION_NORMAL.toString())
++                        }
++                        exif.flipHorizontally()
++                    }
++                    if (location != null) exif.setGpsInfo(location)
++                    exif.saveAttributes()
++                }
++            }
++            values.clear()
++            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
++            check(resolver.update(uri, values, null, null) == 1)
++            published = true
++            return uri
++        } finally {
++            if (!published) resolver.delete(uri, null, null)
++        }
++    }
++
+     private fun getTimeString(timestamp: Long): String {
+         return SimpleDateFormat(FILENAME_FORMAT, Locale.US).format(timestamp)
+     }
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+@@ -0,0 +1,203 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package org.lineageos.aperture.utils;
++
++import android.annotation.SuppressLint;
++import android.graphics.BitmapFactory;
++import android.graphics.ImageFormat;
++import android.graphics.Rect;
++import android.hardware.camera2.*;
++import android.hardware.camera2.params.OutputConfiguration;
++import android.hardware.camera2.params.SessionConfiguration;
++import android.hardware.camera2.params.StreamConfigurationMap;
++import android.media.Image;
++import android.media.ImageReader;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Range;
++import android.util.Size;
++import android.view.Surface;
++
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.TimeUnit;
++
++/** A single JPEG-only session. Only use after releasing CameraX, on a worker thread. */
++public final class PongJpegSession {
++    private PongJpegSession() {}
++
++    // Public Camera2 on Pong rejects a full, exact 1x request in maximum pixel mode.
++    // Preserve the actual ratio in the metadata. Never set an explicit crop as well.
++    private static final float MAX_MODE_ZOOM = 1.0001f;
++    private static final int MAX_MODE = CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION;
++
++    public static final class Result {
++        public final byte[] jpeg;
++        public final long timestamp;
++        public final int width, height, orientation;
++        public final float zoom;
++        Result(byte[] jpeg, long timestamp, int width, int height, int orientation, float zoom) {
++            this.jpeg = jpeg;
++            this.timestamp = timestamp;
++            this.width = width;
++            this.height = height;
++            this.orientation = orientation;
++            this.zoom = zoom;
++        }
++    }
++
++    private static boolean contains(Size[] sizes, Size output) {
++        return sizes != null && Arrays.asList(sizes).contains(output);
++    }
++
++    public static Size supported(String id, CameraCharacteristics c) {
++        if (Build.VERSION.SDK_INT < 31 || !"Pong".equalsIgnoreCase(Build.DEVICE)) return null;
++        final Size size;
++        final int facing;
++        if ("0".equals(id)) {
++            size = new Size(8192, 6144);
++            facing = CameraCharacteristics.LENS_FACING_BACK;
++        } else if ("1".equals(id)) {
++            size = new Size(6560, 4928);
++            facing = CameraCharacteristics.LENS_FACING_FRONT;
++        } else return null;
++        if (!Integer.valueOf(facing).equals(c.get(CameraCharacteristics.LENS_FACING))) return null;
++        Rect active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
++        Range<Float> range = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
++        StreamConfigurationMap map =
++                c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
++        List<CaptureRequest.Key<?>> keys = c.getAvailableCaptureRequestKeys();
++        if (active == null || active.width() != size.getWidth() || active.height() != size.getHeight()
++                || range == null || !range.contains(MAX_MODE_ZOOM) || map == null || keys == null
++                || !keys.contains(CaptureRequest.SENSOR_PIXEL_MODE)
++                || !keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO)
++                || !keys.contains(CaptureRequest.JPEG_ORIENTATION)
++                || !(contains(map.getOutputSizes(ImageFormat.JPEG), size)
++                    || contains(map.getHighResolutionOutputSizes(ImageFormat.JPEG), size))) return null;
++        return size;
++    }
++
++    private static final class Pending {
++        final CompletableFuture<CameraDevice> device = new CompletableFuture<>();
++        final CompletableFuture<CameraCaptureSession> session = new CompletableFuture<>();
++        final CompletableFuture<TotalCaptureResult> metadata = new CompletableFuture<>();
++        final CompletableFuture<Boolean> buffer = new CompletableFuture<>();
++
++        void fail(String why) {
++            IOException e = new IOException(why);
++            device.completeExceptionally(e);
++            session.completeExceptionally(e);
++            metadata.completeExceptionally(e);
++            buffer.completeExceptionally(e);
++        }
++    }
++
++    /** Rotation is the rounded orientation of the device, not the display surface rotation. */
++    @SuppressLint("MissingPermission") // The activity checks CAMERA before releasing its preview.
++    public static Result capture(CameraManager manager, String id, int rotation, Runnable started)
++            throws Exception {
++        if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("Main thread");
++        CameraCharacteristics c = manager.getCameraCharacteristics(id);
++        Size size = supported(id, c);
++        Integer sensor = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
++        if (size == null || sensor == null || rotation < 0 || rotation >= 360 || rotation % 90 != 0)
++            throw new IllegalArgumentException("Unqualified camera or rotation");
++        int orientation = (sensor + ("1".equals(id) ? -rotation : rotation) + 360) % 360;
++        Handler main = new Handler(Looper.getMainLooper());
++        Pending pending = new Pending();
++        ImageReader reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.JPEG, 2);
++        try {
++            reader.setOnImageAvailableListener(r -> pending.buffer.complete(true), main);
++            manager.openCamera(id, new CameraDevice.StateCallback() {
++                @Override public void onOpened(CameraDevice d) {
++                    if (!pending.device.complete(d)) d.close();
++                }
++                @Override public void onDisconnected(CameraDevice d) {
++                    pending.fail("Camera disconnected");
++                    d.close();
++                }
++                @Override public void onError(CameraDevice d, int error) {
++                    pending.fail("Camera error " + error);
++                    d.close();
++                }
++            }, main);
++            CameraDevice camera = pending.device.get(5, TimeUnit.SECONDS);
++            Surface target = reader.getSurface();
++            OutputConfiguration stream = new OutputConfiguration(target);
++            stream.addSensorPixelModeUsed(MAX_MODE);
++            camera.createCaptureSession(new SessionConfiguration(
++                    SessionConfiguration.SESSION_REGULAR, Collections.singletonList(stream),
++                    main::post, new CameraCaptureSession.StateCallback() {
++                @Override public void onConfigured(CameraCaptureSession s) {
++                    if (!pending.session.complete(s)) s.close();
++                }
++                @Override public void onConfigureFailed(CameraCaptureSession s) {
++                    pending.fail("Maximum JPEG session rejected");
++                    s.close();
++                }
++            }));
++            CameraCaptureSession session = pending.session.get(5, TimeUnit.SECONDS);
++            CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
++            request.addTarget(target);
++            request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
++            request.set(CaptureRequest.SENSOR_PIXEL_MODE, MAX_MODE);
++            request.set(CaptureRequest.CONTROL_ZOOM_RATIO, MAX_MODE_ZOOM);
++            request.set(CaptureRequest.JPEG_ORIENTATION, orientation);
++            request.set(CaptureRequest.JPEG_QUALITY, (byte) 95);
++            if (Thread.interrupted()) throw new InterruptedException();
++            session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
++                @Override public void onCaptureStarted(CameraCaptureSession s, CaptureRequest r,
++                                                        long timestamp, long frame) {
++                    started.run();
++                }
++                @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r,
++                                                          TotalCaptureResult result) {
++                    pending.metadata.complete(result);
++                }
++                @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r,
++                                                       CaptureFailure failure) {
++                    pending.fail("Maximum JPEG capture failed");
++                }
++                @Override public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest r,
++                                                           Surface output, long frame) {
++                    pending.fail("Lost maximum JPEG buffer");
++                }
++            }, main);
++            TotalCaptureResult result = pending.metadata.get(7, TimeUnit.SECONDS);
++            pending.buffer.get(4, TimeUnit.SECONDS);
++            try (Image image = reader.acquireNextImage()) {
++                Long timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP);
++                Float zoom = result.get(CaptureResult.CONTROL_ZOOM_RATIO);
++                if (image == null || timestamp == null || image.getTimestamp() != timestamp
++                        || !Integer.valueOf(MAX_MODE).equals(result.get(CaptureResult.SENSOR_PIXEL_MODE))
++                        || zoom == null || zoom != MAX_MODE_ZOOM || image.getFormat() != ImageFormat.JPEG)
++                    throw new IOException("Unexpected JPEG result");
++                ByteBuffer plane = image.getPlanes()[0].getBuffer();
++                byte[] jpeg = new byte[plane.remaining()];
++                plane.get(jpeg);
++                BitmapFactory.Options bounds = new BitmapFactory.Options();
++                bounds.inJustDecodeBounds = true;
++                BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
++                if (!"image/jpeg".equals(bounds.outMimeType) || jpeg.length < 4
++                        || jpeg[0] != -1 || jpeg[1] != (byte) 0xd8
++                        || jpeg[jpeg.length - 2] != -1 || jpeg[jpeg.length - 1] != (byte) 0xd9
++                        || !((bounds.outWidth == size.getWidth() && bounds.outHeight == size.getHeight())
++                        || (orientation % 180 == 90 && bounds.outWidth == size.getHeight()
++                            && bounds.outHeight == size.getWidth()))) throw new IOException("JPEG geometry");
++                return new Result(jpeg, timestamp, bounds.outWidth, bounds.outHeight, orientation, zoom);
++            }
++        } finally {
++            // Complete first so even an onOpened/onConfigured after cancellation closes its object.
++            pending.fail("Session ended");
++            pending.session.thenAccept(CameraCaptureSession::close);
++            pending.device.thenAccept(CameraDevice::close);
++            reader.close();
++        }
++    }
++}
+diff --git a/app/src/main/res/values/pong_camera.xml b/app/src/main/res/values/pong_camera.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values/pong_camera.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="pong_maximum_title">JPEG · %1$d × %2$d</string>
++    <string name="pong_maximum_summary">Capture one maximum-resolution photo without flash. The preview will pause briefly.</string>
++    <string name="pong_maximum_take">Take photo</string>
++    <string name="pong_maximum_error">Could not save the maximum-resolution photo.</string>
++</resources>
+diff --git a/app/src/main/res/values-pl/pong_camera.xml b/app/src/main/res/values-pl/pong_camera.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-pl/pong_camera.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="pong_maximum_title">JPEG · %1$d × %2$d</string>
++    <string name="pong_maximum_summary">Zrób jedno zdjęcie w maksymalnej rozdzielczości bez lampy. Podgląd na chwilę się zatrzyma.</string>
++    <string name="pong_maximum_take">Zrób zdjęcie</string>
++    <string name="pong_maximum_error">Nie udało się zapisać zdjęcia w maksymalnej rozdzielczości.</string>
++</resources>

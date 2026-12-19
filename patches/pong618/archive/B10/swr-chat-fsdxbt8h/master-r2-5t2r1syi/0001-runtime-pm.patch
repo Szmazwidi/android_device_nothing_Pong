@@ -1,0 +1,55 @@
+--- a/soc/swr-mstr-ctrl.c
++++ b/soc/swr-mstr-ctrl.c
+@@ -1010,9 +1010,17 @@
+ 	}
+ 	mutex_unlock(&swrm->devlock);
+ 
+-	pm_runtime_get_sync(swrm->dev);
+-	if (swrm->req_clk_switch)
+-		swrm_runtime_resume(swrm->dev);
++	ret = pm_runtime_resume_and_get(swrm->dev);
++	if (ret < 0)
++		return ret;
++	if (swrm->req_clk_switch) {
++		ret = swrm_runtime_resume(swrm->dev);
++		if (ret < 0) {
++			pm_runtime_mark_last_busy(swrm->dev);
++			pm_runtime_put_autosuspend(swrm->dev);
++			return ret;
++		}
++	}
+ 	ret = swrm_cmd_fifo_rd_cmd(swrm, &val, dev_num, 0, reg_addr, len);
+ 
+ 	if (!ret)
+@@ -1045,9 +1053,17 @@
+ 	}
+ 	mutex_unlock(&swrm->devlock);
+ 
+-	pm_runtime_get_sync(swrm->dev);
+-	if (swrm->req_clk_switch)
+-		swrm_runtime_resume(swrm->dev);
++	ret = pm_runtime_resume_and_get(swrm->dev);
++	if (ret < 0)
++		return ret;
++	if (swrm->req_clk_switch) {
++		ret = swrm_runtime_resume(swrm->dev);
++		if (ret < 0) {
++			pm_runtime_mark_last_busy(swrm->dev);
++			pm_runtime_put_autosuspend(swrm->dev);
++			return ret;
++		}
++	}
+ 	ret = swrm_cmd_fifo_wr_cmd(swrm, reg_val, dev_num, 0, reg_addr);
+ 
+ 	pm_runtime_put_autosuspend(swrm->dev);
+@@ -1077,7 +1093,9 @@
+ 	}
+ 	mutex_unlock(&swrm->devlock);
+ 
+-	pm_runtime_get_sync(swrm->dev);
++	ret = pm_runtime_resume_and_get(swrm->dev);
++	if (ret < 0)
++		return ret;
+ 	if (dev_num) {
+ 		swr_fifo_reg = kcalloc(len, sizeof(u32), GFP_KERNEL);
+ 		if (!swr_fifo_reg) {

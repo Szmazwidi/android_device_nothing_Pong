@@ -1,0 +1,56 @@
+--- a/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java
++++ b/packages/CompanionDeviceManager/src/com/android/companiondevicemanager/CompanionAssociationActivity.java
+@@ -174,22 +174,28 @@
+     @Override
+     public void onCreate(Bundle savedInstanceState) {
+         final Intent intent = getIntent();
+-        mRequest = intent.getParcelableExtra(EXTRA_ASSOCIATION_REQUEST, AssociationRequest.class);
+-        mAppCallback = IAssociationRequestCallback.Stub.asInterface(
+-                intent.getExtras().getBinder(EXTRA_APPLICATION_CALLBACK));
+-        mCdmServiceReceiver = intent.getParcelableExtra(EXTRA_RESULT_RECEIVER,
+-                ResultReceiver.class);
+-
+-        requireNonNull(mRequest);
+-        requireNonNull(mAppCallback);
+-        requireNonNull(mCdmServiceReceiver);
+-
+-        boolean forceCancelDialog = getIntent().getBooleanExtra(EXTRA_FORCE_CANCEL_CONFIRMATION,
+-                false);
+-        // Must handle the force cancel request in onNewIntent.
+-        if (forceCancelDialog) {
+-            Slog.i(TAG, "The confirmation does not exist, skipping the cancel request");
++        // A cancellation PendingIntent has only the force-cancel flag. If the
++        // dialog has already gone away it starts a new activity instead of
++        // reaching onNewIntent(). There is no request or callback to cancel.
++        final boolean cancelOnly = intent.getBooleanExtra(EXTRA_FORCE_CANCEL_CONFIRMATION, false);
++        final Bundle extras = intent.getExtras();
++        if (!cancelOnly && extras != null) {
++            mRequest = intent.getParcelableExtra(EXTRA_ASSOCIATION_REQUEST, AssociationRequest.class);
++            mAppCallback = IAssociationRequestCallback.Stub.asInterface(
++                    extras.getBinder(EXTRA_APPLICATION_CALLBACK));
++            mCdmServiceReceiver = intent.getParcelableExtra(EXTRA_RESULT_RECEIVER,
++                    ResultReceiver.class);
++        }
++        if (cancelOnly || mRequest == null || mAppCallback == null || mCdmServiceReceiver == null) {
++            // Prevent onDestroy() from sending a second cancellation via a missing callback.
++            mCancelled = true;
++            super.onCreate(savedInstanceState);
++            if (!cancelOnly) {
++                Slog.w(TAG, "Incomplete association request");
++            }
++            setResult(RESULT_CANCELED);
+             finish();
++            return;
+         }
+ 
+         super.onCreate(savedInstanceState);
+@@ -199,6 +205,9 @@
+     @Override
+     protected void onStart() {
+         super.onStart();
++        if (mCancelled) {
++            return;
++        }
+ 
+         // Start discovery services if needed.
+         if (!mRequest.isSelfManaged()) {

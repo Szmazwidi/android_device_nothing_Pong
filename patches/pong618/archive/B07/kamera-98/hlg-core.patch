@@ -1,0 +1,86 @@
+--- a/include/media/v4l2-dev.h
++++ b/include/media/v4l2-dev.h
+@@ -84,6 +84,8 @@
+  *	but the old crop API will still work as expected in order to preserve
+  *	backwards compatibility.
+  *	Never set this flag for new drivers.
++ * @V4L2_FL_QUIRK_VIDC_HLG:
++ *	Keep the private HLG transfer value on 10-bit VIDC encoder input.
+  * @V4L2_FL_SUBDEV_RO_DEVNODE:
+  *	indicates that the video device node is registered in read-only mode.
+  *	The flag only applies to device nodes registered for sub-devices, it is
+@@ -96,6 +98,7 @@
+ 	V4L2_FL_USES_V4L2_FH		= 1,
+ 	V4L2_FL_QUIRK_INVERTED_CROP	= 2,
+ 	V4L2_FL_SUBDEV_RO_DEVNODE	= 3,
++	V4L2_FL_QUIRK_VIDC_HLG		= 4,
+ };
+ 
+ /* Priority helper functions */
+--- a/drivers/media/v4l2-core/v4l2-ioctl.c
++++ b/drivers/media/v4l2-core/v4l2-ioctl.c
+@@ -1034,7 +1034,8 @@
+ 		*xfer_func = V4L2_XFER_FUNC_DEFAULT;
+ }
+ 
+-static void v4l_sanitize_format(struct v4l2_format *fmt)
++static void v4l_sanitize_format(const struct video_device *vfd,
++				struct v4l2_format *fmt)
+ {
+ 	unsigned int offset;
+ 
+@@ -1078,6 +1079,17 @@
+ 		u32 ycbcr_enc = fmt->fmt.pix_mp.ycbcr_enc;
+ 		u32 quantization = fmt->fmt.pix_mp.quantization;
+ 		u32 xfer_func = fmt->fmt.pix_mp.xfer_func;
++		/* VIDC uses 209 for HLG. Limit the exception to the encoder's
++		 * BT.2020 limited-range P010 and compressed TP10 input formats.
++		 */
++		bool vidc_hlg = xfer_func == 209 &&
++			fmt->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
++			test_bit(V4L2_FL_QUIRK_VIDC_HLG, &vfd->flags) &&
++			fmt->fmt.pix_mp.colorspace == V4L2_COLORSPACE_BT2020 &&
++			ycbcr_enc == V4L2_YCBCR_ENC_BT2020 &&
++			quantization == V4L2_QUANTIZATION_LIM_RANGE &&
++			(fmt->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_P010 ||
++			 fmt->fmt.pix_mp.pixelformat == v4l2_fourcc('Q', '1', '0', 'C'));
+ 
+ 		v4l_sanitize_colorspace(fmt->fmt.pix_mp.pixelformat,
+ 					&fmt->fmt.pix_mp.colorspace, &ycbcr_enc,
+@@ -1085,7 +1097,8 @@
+ 
+ 		fmt->fmt.pix_mp.ycbcr_enc = ycbcr_enc;
+ 		fmt->fmt.pix_mp.quantization = quantization;
+-		fmt->fmt.pix_mp.xfer_func = xfer_func;
++		if (!vidc_hlg)
++			fmt->fmt.pix_mp.xfer_func = xfer_func;
+ 	}
+ }
+ 
+@@ -1751,7 +1764,7 @@
+ 	ret = v4l_enable_media_source(vfd);
+ 	if (ret)
+ 		return ret;
+-	v4l_sanitize_format(p);
++	v4l_sanitize_format(vfd, p);
+ 
+ 	switch (p->type) {
+ 	case V4L2_BUF_TYPE_VIDEO_CAPTURE:
+@@ -1859,7 +1872,7 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	v4l_sanitize_format(p);
++	v4l_sanitize_format(vfd, p);
+ 
+ 	switch (p->type) {
+ 	case V4L2_BUF_TYPE_VIDEO_CAPTURE:
+@@ -2207,7 +2220,7 @@
+ 
+ 	memset_after(create, 0, flags);
+ 
+-	v4l_sanitize_format(&create->format);
++	v4l_sanitize_format(vfd, &create->format);
+ 
+ 	create->capabilities = 0;
+ 	if (is_valid_ioctl(vfd, VIDIOC_REMOVE_BUFS))

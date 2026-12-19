@@ -1,0 +1,67 @@
+Subject: [PATCH] power: count every uclamp permission failure and bound warning volume
+
+Local Pong change on top of the existing syscall and errno fixes.
+No change to the syscall, its result, retry policy, permissions or SELinux.
+Original PowerSessionManager copyright 2021 The Android Open Source Project.
+SPDX-License-Identifier: Apache-2.0
+---
+--- a/power-libperfmgr/aidl/PowerSessionManager.cpp
++++ b/power-libperfmgr/aidl/PowerSessionManager.cpp
+@@ -20,6 +20,8 @@
+ #include "PowerSessionManager.h"
+ 
+ #include <android-base/file.h>
++#include <atomic>
++#include <cinttypes>
+ #include <log/log.h>
+ #include <powerhal_flags.h>
+ #include <private/android_filesystem_config.h>
+@@ -63,6 +65,24 @@
+     __u32 sched_util_max;
+ };
+ 
++// Preserve every scheduler request and errno. Avoid displacing unrelated logs
++// when a policy refusal repeats for several threads on every frame.
++// Process-wide counters are also read by dumpsys and the mock manager.
++static std::atomic<uint64_t> gUclampDenied{0};
++static std::atomic<uint64_t> gUclampWarnings{0};
++static std::atomic<int64_t> gUclampLastWarningMs{-1000};
++
++static void reportUclampDenial(int tid, int64_t nowMs) {
++    const auto count = gUclampDenied.fetch_add(1, std::memory_order_relaxed) + 1;
++    auto last = gUclampLastWarningMs.load(std::memory_order_relaxed);
++    if (nowMs - last >= 1000 &&
++        gUclampLastWarningMs.compare_exchange_strong(last, nowMs, std::memory_order_relaxed)) {
++        gUclampWarnings.fetch_add(1, std::memory_order_relaxed);
++        ALOGW("sched_setattr failed for thread %d, err=%d, process EPERM total=%" PRIu64,
++              tid, EPERM, count);
++    }
++}
++
+ static int set_uclamp(int tid, UclampRange range) {
+     // Ensure min and max are bounded by the range limits and each other
+     range.uclampMin = std::min(std::max(kUclampMin, range.uclampMin), kUclampMax);
+@@ -79,7 +99,13 @@
+     if (ret) {
+         // The caller uses ESRCH to retire a dead task. Logging may change errno.
+         const int error = errno;
+-        ALOGW("sched_setattr failed for thread %d, err=%d", tid, error);
++        if (error == EPERM) {
++            reportUclampDenial(tid, std::chrono::duration_cast<std::chrono::milliseconds>(
++                                            std::chrono::steady_clock::now().time_since_epoch())
++                                            .count());
++        } else {
++            ALOGW("sched_setattr failed for thread %d, err=%d", tid, error);
++        }
+         return error;
+     }
+     return 0;
+@@ -278,6 +304,8 @@
+                 dump_buf << "]\n";
+             });
+     dump_buf << "========== End PowerSessionManager ADPF list ==========\n";
++    dump_buf << "sched_setattr EPERM total=" << gUclampDenied.load(std::memory_order_relaxed)
++             << " warning_calls=" << gUclampWarnings.load(std::memory_order_relaxed) << "\n";
+ 
+     dump_buf << "========== Begin power session metrics list ==========\n";
+     dump_buf << "--- Ongoing sessions' metrics ---\n";

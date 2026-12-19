@@ -1,0 +1,79 @@
+Subject: [PATCH] stagefright: report full range for matching QTI SDR HEVC output
+
+On Pong the HAL's full-range camera output is tagged limited by Codec2.
+Preserve the coded range from an unambiguous Main 8-bit BT.601 SPS for
+the observed encoder. Do not edit the bitstream or override remux input,
+decoders, secure codecs, HDR, transfer characteristics or matrix.
+
+Local change against frameworks/av e90c7fbb4ad6b424a48e90f1517c9ae786837ce7.
+AOSP MediaCodec and HevcParameterSets retain their upstream attribution.
+SPDX-License-Identifier: Apache-2.0
+---
+diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
+--- a/media/libstagefright/MediaCodec.cpp
++++ b/media/libstagefright/MediaCodec.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include <C2Buffer.h>
+ 
++#include "include/HevcUtils.h"
+ #include "include/SoftwareRenderer.h"
+ 
+ #include <android_media_codec.h>
+@@ -6650,11 +6651,56 @@
+     }
+ }
+ 
++// QTI can report the range of its input surface even after encoding a
++// full-range BT.601 picture. Match the HEVC extractor's VUI precedence
++// before publishing the format to the client (and therefore the muxer).
++static void reconcileQtiHevcRange(const sp<AMessage> &format) {
++    int32_t range, standard, transfer;
++    sp<ABuffer> csd;
++    if (!format->findInt32(KEY_COLOR_RANGE, &range) || range != ColorUtils::kColorRangeLimited
++            || !format->findInt32(KEY_COLOR_STANDARD, &standard)
++            || standard != ColorUtils::kColorStandardBT601_625
++            || !format->findInt32(KEY_COLOR_TRANSFER, &transfer)
++            || transfer != ColorUtils::kColorTransferSMPTE_170M
++            || !format->findBuffer("csd-0", &csd) || !csd || csd->size() > 4096) {
++        return;
++    }
++
++    // Only the single-layer Annex B configuration seen on this encoder.
++    // Leave missing, ambiguous or different parameter sets alone.
++    const uint8_t *data = csd->data();
++    size_t size = csd->size();
++    HevcParameterSets sets;
++    for (int type : {kHevcNalUnitTypeVps, kHevcNalUnitTypeSps, kHevcNalUnitTypePps}) {
++        const uint8_t *nal;
++        size_t length;
++        if (size < 6 || getNextNALUnit(&data, &size, &nal, &length, true) != OK
++                || length < 3 || nal[0] != (type << 1) || nal[1] != 1
++                || sets.addNalUnit(nal, length) != OK) {
++            return;
++        }
++    }
++    uint32_t luma, chroma, primaries, characteristics, matrix, full;
++    if (size == 0 && sets.findParam32(kBitDepthLumaMinus8, &luma) && luma == 0
++            && sets.findParam32(kBitDepthChromaMinus8, &chroma) && chroma == 0
++            && sets.findParam32(kColourPrimaries, &primaries) && primaries == 5
++            && sets.findParam32(kMatrixCoeffs, &matrix) && matrix == 5
++            && sets.findParam32(kTransferCharacteristics, &characteristics)
++            && (characteristics == 0 || characteristics == 6)
++            && sets.findParam32(kVideoFullRangeFlag, &full) && full == 1) {
++        format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeFull);
++    }
++}
++
+ // always called from the looper thread
+ void MediaCodec::handleOutputFormatChangeIfNeeded(const sp<MediaCodecBuffer> &buffer) {
+     sp<AMessage> format = buffer->format();
+     if (mOutputFormat == format) {
+         return;
++    }
++    if ((mFlags & kFlagIsEncoder) && !(mFlags & kFlagIsSecure)
++            && !strcmp(mComponentName.c_str(), "c2.qti.hevc.encoder")) {
++        reconcileQtiHevcRange(format);
+     }
+     if (mFlags & kFlagUseBlockModel) {
+         sp<AMessage> diff1 = mOutputFormat->changesFrom(format);

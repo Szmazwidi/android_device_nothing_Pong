@@ -1,0 +1,421 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -18,6 +18,8 @@
+ #include <linux/rpmsg.h>
+ #include <linux/mutex.h>
+ #include <linux/spinlock.h>
++#include <linux/math64.h>
++#include <linux/limits.h>
+ #include <linux/pm_wakeup.h>
+ #include <linux/power_supply.h>
+ #include <linux/reboot.h>
+@@ -413,11 +415,44 @@
+ 		(!has_property || p->property_id == property_id);
+ }
+ 
++/* Replay intent is not proof of a physical limit. Failed reductions must
++ * not be replaced by an older, less restrictive acknowledged request.
++ * All accesses are serialized by limits_lock.
++ */
++struct pong_bat_limit {
++	bool valid;
++	u32 value;
++};
++
++static void pong_bat_remember_limit(struct pong_bat_limit *limit, u32 value,
++				    int rc)
++{
++	if (!rc || (rc != -EOPNOTSUPP && limit->valid && value < limit->value)) {
++		limit->value = value;
++		limit->valid = true;
++	}
++}
++
++/* Input: microamps and microvolts. Output: signed microwatts. */
++static int pong_bat_power_uw(u32 current_raw, u32 voltage_uv, int *out)
++{
++	s64 power;
++
++	if (!voltage_uv || voltage_uv > INT_MAX)
++		return -ENODATA;
++	power = div_s64((s64)(s32)current_raw * voltage_uv, 1000000);
++	if (power > INT_MAX || power < INT_MIN)
++		return -ERANGE;
++	*out = (int)power;
++	return 0;
++}
++
+ struct battery_chg_dev {
+ 	struct device			*dev;
+ 	struct class			battery_class;
+ 	struct pmic_glink_client	*client;
+ 	struct mutex			rw_lock;
++	struct mutex			limits_lock;
+ 	struct rw_semaphore		state_sem;
+ 	struct completion		ack;
+ 	struct completion		fw_buf_ack;
+@@ -451,8 +486,8 @@
+ 	struct notifier_block		reboot_notifier;
+ 	u32				thermal_fcc_ua;
+ 	u32				restrict_fcc_ua;
+-	u32				last_fcc_ua;
+-	u32				usb_icl_ua;
++	struct pong_bat_limit		replay_fcc;
++	struct pong_bat_limit		replay_icl;
+ 	u32				thermal_fcc_step;
+ 	u32				connector_type;
+ 	u32				usb_prev_mode;
+@@ -474,6 +509,7 @@
+ 	spinlock_t			ack_lock;
+ 	struct pong_bat_pending		pending;
+ 	int				ack_result;
++	u32				ack_value;
+ };
+ 
+ static const int battery_prop_map[BATT_PROP_MAX] = {
+@@ -754,8 +790,8 @@
+ 	return rc;
+ }
+ 
+-static int battery_chg_write(struct battery_chg_dev *bcdev, void *data,
+-				int len)
++static int battery_chg_xfer(struct battery_chg_dev *bcdev, void *data,
++				int len, u32 *fresh_value)
+ {
+ 	const struct pmic_glink_hdr *hdr = data;
+ 	const struct battery_charger_req_msg *req = data;
+@@ -769,15 +805,18 @@
+ 	property = pong_bat_property_opcode(hdr->opcode);
+ 	if (property && len != sizeof(*req))
+ 		return -EINVAL;
++	if (fresh_value && (hdr->opcode != BC_BATTERY_STATUS_GET ||
++	    (req->property_id != BATT_CURR_NOW && req->property_id != BATT_VOLT_NOW)))
++		return -EINVAL;
+ 
+ 	down_read(&bcdev->state_sem);
+ 	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_DOWN ||
+ 	    (bcdev->debug_battery_detected && bcdev->block_tx)) {
+ 		/* Retain the existing cached-read fallback. Never fake notify ACK. */
+-		rc = hdr->opcode == BC_BATTERY_STATUS_GET ||
++		rc = !fresh_value && (hdr->opcode == BC_BATTERY_STATUS_GET ||
+ 		     hdr->opcode == BC_USB_STATUS_GET ||
+ 		     hdr->opcode == BC_WLS_STATUS_GET ||
+-		     hdr->opcode == BC_WLS_FW_GET_VERSION ? 0 : -ENOTCONN;
++		     hdr->opcode == BC_WLS_FW_GET_VERSION) ? 0 : -ENOTCONN;
+ 		up_read(&bcdev->state_sem);
+ 		return rc;
+ 	}
+@@ -801,6 +840,8 @@
+ 		} else {
+ 			spin_lock_irqsave(&bcdev->ack_lock, flags);
+ 			rc = bcdev->ack_result;
++			if (!rc && fresh_value)
++				*fresh_value = bcdev->ack_value;
+ 			spin_unlock_irqrestore(&bcdev->ack_lock, flags);
+ 		}
+ 	}
+@@ -810,6 +851,37 @@
+ 	mutex_unlock(&bcdev->rw_lock);
+ 	up_read(&bcdev->state_sem);
+ 	return rc;
++}
++
++static int battery_chg_write(struct battery_chg_dev *bcdev, void *data,
++				int len)
++{
++	return battery_chg_xfer(bcdev, data, len, NULL);
++}
++
++static int pong_bat_read_fresh(struct battery_chg_dev *bcdev, u32 id, u32 *value)
++{
++	struct battery_charger_req_msg req = { 0 };
++
++	req.hdr.owner = MSG_OWNER_BC;
++	req.hdr.type = MSG_TYPE_REQ_RESP;
++	req.hdr.opcode = BC_BATTERY_STATUS_GET;
++	req.property_id = id;
++	return battery_chg_xfer(bcdev, &req, sizeof(req), value);
++}
++
++static int pong_bat_get_power(struct battery_chg_dev *bcdev, int *value)
++{
++	u32 current_raw, voltage_uv;
++	int rc;
++
++	rc = pong_bat_read_fresh(bcdev, BATT_CURR_NOW, &current_raw);
++	if (rc)
++		return rc == -ENOTCONN ? -ENODATA : rc;
++	rc = pong_bat_read_fresh(bcdev, BATT_VOLT_NOW, &voltage_uv);
++	if (rc)
++		return rc == -ENOTCONN ? -ENODATA : rc;
++	return pong_bat_power_uw(current_raw, voltage_uv, value);
+ }
+ 
+ static int write_property_id(struct battery_chg_dev *bcdev,
+@@ -1058,8 +1130,10 @@
+ 		if (opcode == BC_BATTERY_STATUS_GET && r->property_id == BATT_MODEL_NAME)
+ 			goto out;
+ 		if (opcode == BC_BATTERY_STATUS_GET || opcode == BC_USB_STATUS_GET ||
+-		    opcode == BC_WLS_STATUS_GET)
++		    opcode == BC_WLS_STATUS_GET) {
+ 			pst->prop[r->property_id] = r->value;
++			bcdev->ack_value = r->value;
++		}
+ 	}
+ 	pong_bat_complete_locked(bcdev, 0);
+ out:
+@@ -1224,16 +1298,24 @@
+ 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+ 	int rc;
+ 
++	mutex_lock(&bcdev->limits_lock);
+ 	rc = read_property_id(bcdev, pst, USB_ADAP_TYPE);
+ 	if (rc < 0) {
+ 		pr_err("Failed to read USB_ADAP_TYPE rc=%d\n", rc);
++		mutex_unlock(&bcdev->limits_lock);
+ 		return;
+ 	}
+ 
+-	/* Reset usb_icl_ua whenever USB adapter type changes */
+-	if (pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_SDP &&
+-	    pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_PD)
+-		bcdev->usb_icl_ua = 0;
++	/* The NT_CHG ICL path accepts SDP only. Invalidate other adapters. */
++	if (pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_SDP
++#ifndef NT_CHG
++	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_PD
++	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_CDP
++	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_C
++#endif
++	   )
++		bcdev->replay_icl.valid = false;
++	mutex_unlock(&bcdev->limits_lock);
+ 
+ 	pr_debug("usb_adap_type: %u\n", pst->prop[USB_ADAP_TYPE]);
+ 
+@@ -2361,15 +2443,17 @@
+ 	return "Unknown";
+ }
+ 
+-static int usb_psy_set_icl(struct battery_chg_dev *bcdev, u32 prop_id, int val)
++static int usb_psy_set_icl_locked(struct battery_chg_dev *bcdev, u32 prop_id, int val)
+ {
+ 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+ 	u32 temp;
+ 	int rc;
+ 
++	temp = val < 0 ? UINT_MAX : (u32)val;
+ 	rc = read_property_id(bcdev, pst, USB_ADAP_TYPE);
+ 	if (rc < 0) {
+ 		pr_err("Failed to read prop USB_ADAP_TYPE, rc=%d\n", rc);
++		pong_bat_remember_limit(&bcdev->replay_icl, temp, rc);
+ 		return rc;
+ 	}
+ 
+@@ -2388,6 +2472,7 @@
+ 
+ 		break;
+ 	default:
++		bcdev->replay_icl.valid = false;
+ 		return -EINVAL;
+ 	}
+ 
+@@ -2398,18 +2483,25 @@
+ 	 * suspend or unsuspend the input for its use case.
+ 	 */
+ 
+-	temp = val;
+-	if (val < 0)
+-		temp = UINT_MAX;
+ 
+ 	rc = write_property_id(bcdev, pst, prop_id, temp);
++	pong_bat_remember_limit(&bcdev->replay_icl, temp, rc);
+ 	if (rc < 0) {
+ 		pr_err("Failed to set ICL (%u uA) rc=%d\n", temp, rc);
+ 	} else {
+ 		pr_debug("Set ICL to %u\n", temp);
+-		bcdev->usb_icl_ua = temp;
+-	}
+-
++	}
++
++	return rc;
++}
++
++static int usb_psy_set_icl(struct battery_chg_dev *bcdev, u32 prop_id, int val)
++{
++	int rc;
++
++	mutex_lock(&bcdev->limits_lock);
++	rc = usb_psy_set_icl_locked(bcdev, prop_id, val);
++	mutex_unlock(&bcdev->limits_lock);
+ 	return rc;
+ }
+ 
+@@ -2517,17 +2609,17 @@
+ 
+ 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_BATTERY],
+ 				BATT_CHG_CTRL_LIM, fcc_ua);
++	pong_bat_remember_limit(&bcdev->replay_fcc, fcc_ua, rc);
+ 	if (rc < 0) {
+ 		pr_err("Failed to set FCC %u, rc=%d\n", fcc_ua, rc);
+ 	} else {
+ 		pr_debug("Set FCC to %u uA\n", fcc_ua);
+-		bcdev->last_fcc_ua = fcc_ua;
+ 	}
+ 
+ 	return rc;
+ }
+ 
+-static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
++static int battery_psy_set_charge_current_locked(struct battery_chg_dev *bcdev,
+ 					int val)
+ {
+ 	int rc;
+@@ -2562,6 +2654,17 @@
+ 	return rc;
+ }
+ 
++static int battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
++					int val)
++{
++	int rc;
++
++	mutex_lock(&bcdev->limits_lock);
++	rc = battery_psy_set_charge_current_locked(bcdev, val);
++	mutex_unlock(&bcdev->limits_lock);
++	return rc;
++}
++
+ static int battery_psy_get_prop(struct power_supply *psy,
+ 		enum power_supply_property prop,
+ 		union power_supply_propval *pval)
+@@ -2571,6 +2674,8 @@
+ 	int prop_id, rc;
+ 
+ 	pval->intval = -ENODATA;
++	if (prop == POWER_SUPPLY_PROP_POWER_NOW)
++		return pong_bat_get_power(bcdev, &pval->intval);
+ 
+ 	/*
+ 	 * The prop id of TIME_TO_FULL_NOW and TIME_TO_FULL_AVG is same.
+@@ -2737,21 +2842,25 @@
+ 	 */
+ 	msleep(200);
+ 
+-	if (bcdev->last_fcc_ua) {
++	mutex_lock(&bcdev->limits_lock);
++	if (bcdev->replay_fcc.valid) {
+ 		rc = __battery_psy_set_charge_current(bcdev,
+-				bcdev->last_fcc_ua);
++				bcdev->replay_fcc.value);
+ 		if (rc < 0)
+-			pr_err("Failed to set FCC (%u uA), rc=%d\n",
+-				bcdev->last_fcc_ua, rc);
+-	}
+-
+-	if (bcdev->usb_icl_ua) {
+-		rc = usb_psy_set_icl(bcdev, USB_INPUT_CURR_LIMIT,
+-				bcdev->usb_icl_ua);
++			pr_err("Failed to replay FCC (%u uA), rc=%d\n",
++				bcdev->replay_fcc.value, rc);
++	}
++
++	if (bcdev->replay_icl.valid) {
++		/* UINT_MAX is the existing release sentinel, not a signed current. */
++		rc = usb_psy_set_icl_locked(bcdev, USB_INPUT_CURR_LIMIT,
++				bcdev->replay_icl.value == UINT_MAX ? -1 :
++				(int)bcdev->replay_icl.value);
+ 		if (rc < 0)
+-			pr_err("Failed to set ICL(%u uA), rc=%d\n",
+-				bcdev->usb_icl_ua, rc);
+-	}
++			pr_err("Failed to replay ICL(%u uA), rc=%d\n",
++				bcdev->replay_icl.value, rc);
++	}
++	mutex_unlock(&bcdev->limits_lock);
+ }
+ #ifndef NT_CHG
+ static int wireless_fw_send_firmware(struct battery_chg_dev *bcdev,
+@@ -3134,7 +3243,7 @@
+ }
+ static CLASS_ATTR_RO(usb_real_type);
+ 
+-static ssize_t restrict_cur_store(const struct class *c, const struct class_attribute *attr,
++static ssize_t restrict_cur_store_locked(const struct class *c, const struct class_attribute *attr,
+ 				const char *buf, size_t count)
+ {
+ 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+@@ -3158,6 +3267,19 @@
+ 	return count;
+ }
+ 
++static ssize_t restrict_cur_store(const struct class *c, const struct class_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
++						battery_class);
++	ssize_t rc;
++
++	mutex_lock(&bcdev->limits_lock);
++	rc = restrict_cur_store_locked(c, attr, buf, count);
++	mutex_unlock(&bcdev->limits_lock);
++	return rc;
++}
++
+ static ssize_t restrict_cur_show(const struct class *c, const struct class_attribute *attr,
+ 				char *buf)
+ {
+@@ -3168,24 +3290,40 @@
+ }
+ static CLASS_ATTR_RW(restrict_cur);
+ 
+-static ssize_t restrict_chg_store(const struct class *c, const struct class_attribute *attr,
++static ssize_t restrict_chg_store_locked(const struct class *c, const struct class_attribute *attr,
+ 				const char *buf, size_t count)
+ {
+ 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+ 						battery_class);
+ 	int rc;
+-	bool val;
++	bool val, prev;
+ 
+ 	if (kstrtobool(buf, &val))
+ 		return -EINVAL;
+ 
++	prev = bcdev->restrict_chg_en;
+ 	bcdev->restrict_chg_en = val;
+ 	rc = __battery_psy_set_charge_current(bcdev, bcdev->restrict_chg_en ?
+ 			bcdev->restrict_fcc_ua : bcdev->thermal_fcc_ua);
+-	if (rc < 0)
+-		return rc;
++	if (rc < 0) {
++		bcdev->restrict_chg_en = prev;
++		return rc;
++	}
+ 
+ 	return count;
++}
++
++static ssize_t restrict_chg_store(const struct class *c, const struct class_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
++						battery_class);
++	ssize_t rc;
++
++	mutex_lock(&bcdev->limits_lock);
++	rc = restrict_chg_store_locked(c, attr, buf, count);
++	mutex_unlock(&bcdev->limits_lock);
++	return rc;
+ }
+ 
+ static ssize_t restrict_chg_show(const struct class *c, const struct class_attribute *attr,
+@@ -4369,6 +4507,7 @@
+ 		return -ENOMEM;
+ 
+ 	mutex_init(&bcdev->rw_lock);
++	mutex_init(&bcdev->limits_lock);
+ 	spin_lock_init(&bcdev->ack_lock);
+ 	init_rwsem(&bcdev->state_sem);
+ 	init_completion(&bcdev->ack);

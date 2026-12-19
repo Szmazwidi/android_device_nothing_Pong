@@ -1,0 +1,124 @@
+--- a/CropPair.java
++++ b/CropPair.java
+@@ -62,7 +62,7 @@
+                 CaptureRequest.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)) {
+             rig.cropTest = true;
+             rig.crop = crop;
+-            rig.unitZoom = true;
++            rig.unitZoom = true; rig.sensorId = id; rig.sensor = c; rig.output = output;
+             rig.requestZoom = crop == null ? epsilon : 1f;
+             entry.put("requested_zoom", rig.requestZoom);
+             return entry.put("capture", rig.capture(0, CaptureRequest.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION, false, false, false));
+--- a/JpegSequenceProbe.java
++++ b/JpegSequenceProbe.java
+@@ -70,66 +70,28 @@
+             waitForIdleSync();
+             CameraManager manager = getTargetContext().getSystemService(CameraManager.class);
+             JSONArray phases = new JSONArray();
+-            for (String id : manager.getCameraIdList()) {
+-                if ("crop".equals(suite) && !id.equals(cropId)) continue;
+-                CameraCharacteristics chars = manager.getCameraCharacteristics(id);
+-                if ("crop".equals(suite)) {
+-                    phases.put(CropPair.measure(manager, id, chars, cropVariant));
+-                    continue;
++            if (!"switch".equals(suite)) throw new IllegalArgumentException("Expected switch");
++            android.os.PowerManager pm = getTargetContext().getSystemService(android.os.PowerManager.class);
++            final long start = android.os.SystemClock.elapsedRealtime();
++            for (int step=0; step<6; step++) {
++                if (pm.getCurrentThermalStatus() >= 2 || !pm.isInteractive()
++                        || android.os.SystemClock.elapsedRealtime() - start > 35000)
++                    throw new IllegalStateException("Guard");
++                String id = step % 2 == 0 ? "0" : "1";
++                String size = id.equals("0") ? "8192x6144" : "6560x4928";
++                long begin = android.os.SystemClock.elapsedRealtime();
++                JSONObject item = CropPair.measure(manager, id, manager.getCameraCharacteristics(id),
++                        "ratio@" + size);
++                item.put("start_ms", begin).put("closed_ms", android.os.SystemClock.elapsedRealtime())
++                        .put("thermal", pm.getCurrentThermalStatus()).put("step", step);
++                phases.put(item);
++                JSONObject cap = item.getJSONObject("capture");
++                if (!"buffer_delivered".equals(cap.getString("status")) ||
++                        (float)cap.getDouble("result_zoom") != PongMaximumJpeg.NEAR_UNIT_ZOOM ||
++                        cap.getInt("sensor_pixel_mode") != 1) {
++                    output.putString("partial", phases.toString());
++                    throw new IllegalStateException("Incomplete image at " + step);
+                 }
+-                StreamConfigurationMap normal = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+-                StreamConfigurationMap maximum = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+-                if (!has(normal, ImageFormat.JPEG, HD) || !has(maximum, ImageFormat.JPEG, HD)) continue;
+-                Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+-                if ("yuv".equals(suite)) {
+-                    pairedYuv(manager, phases, id, facing, normal, maximum);
+-                    continue;
+-                }
+-                if ("raw".equals(suite)) {
+-                    rawFollowup(manager, phases, id, facing, chars, maximum);
+-                    continue;
+-                }
+-                boolean zsl = chars.getAvailableCaptureRequestKeys().contains(CaptureRequest.CONTROL_ENABLE_ZSL);
+-                Size preview = choose(maximum, 1920L * 1080);
+-                Size yuv = choose(maximum, 16_000_000);
+-                phase(phases, id, facing, "regular_before", HD,
+-                        () -> AdvancedStreams.still(manager, id, HD, ImageFormat.JPEG, false));
+-                phase(phases, id, facing, "max_direct", HD,
+-                        () -> AdvancedStreams.still(manager, id, HD, ImageFormat.JPEG, true));
+-                phase(phases, id, facing, "max_zsl_off", HD, () -> {
+-                    if (!zsl) return skipped("request_key_unavailable");
+-                    try (Rig rig = new Rig(manager, id, HD, ImageFormat.JPEG, MAX)) {
+-                        return rig.capture(0, MAX, true, false, false);
+-                    }
+-                });
+-                phase(phases, id, facing, "max_after_regular_same_session", HD, () -> {
+-                    try (Rig rig = new Rig(manager, id, HD, ImageFormat.JPEG, DEFAULT, MAX)) {
+-                        JSONObject regular = rig.capture(0, DEFAULT, false, false, false);
+-                        if (!received(regular, DEFAULT)) return skipped("warmup_not_delivered").put("warmup", regular);
+-                        return rig.capture(0, MAX, false, false, false).put("warmup", regular);
+-                    }
+-                });
+-                phase(phases, id, facing, "max_after_max_yuv_preview", HD, () -> {
+-                    if (preview == null) return skipped("no_bounded_max_preview");
+-                    try (Rig rig = new Rig(manager, id, HD, preview)) {
+-                        JSONArray warmup = new JSONArray();
+-                        for (int i = 0; i < 3; i++) {
+-                            JSONObject frame = rig.capture(1, MAX, false, true, false);
+-                            warmup.put(frame);
+-                            if (!received(frame, MAX)) return skipped("warmup_not_delivered").put("warmup", warmup);
+-                        }
+-                        return rig.capture(0, MAX, false, false, false).put("warmup", warmup)
+-                                .put("preview_size", preview.toString());
+-                    }
+-                });
+-                phase(phases, id, facing, "max_yuv_software_jpeg", yuv, () -> {
+-                    if (yuv == null) return skipped("no_max_yuv_under_16mp");
+-                    try (Rig rig = new Rig(manager, id, yuv, ImageFormat.YUV_420_888, MAX)) {
+-                        return rig.capture(0, MAX, false, false, true);
+-                    }
+-                });
+-                phase(phases, id, facing, "regular_after", HD,
+-                        () -> AdvancedStreams.still(manager, id, HD, ImageFormat.JPEG, false));
+             }
+             output.putString("result", new JSONObject().put("app_uid", Process.myUid()).put("phases", phases).toString());
+             code = Activity.RESULT_OK;
+@@ -256,7 +218,7 @@
+         private final CompletableFuture<CameraDevice> device = new CompletableFuture<>();
+         private final CompletableFuture<CameraCaptureSession> session = new CompletableFuture<>();
+         private final Handler handler;
+-        Rect crop; float requestZoom; boolean unitZoom, cropTest; CameraCharacteristics dngCharacteristics; java.io.File privateCache;
++        String sensorId; CameraCharacteristics sensor; Size output; Rect crop; float requestZoom; boolean unitZoom, cropTest; CameraCharacteristics dngCharacteristics; java.io.File privateCache;
+ 
+         Rig(CameraManager manager, String id, Size size, int format, int... modes) throws Exception {
+             this(manager, id, size, format, modes, null);
+@@ -329,10 +291,11 @@
+                 CaptureRequest.Builder request = device.get().createCaptureRequest(
+                         preview ? CameraDevice.TEMPLATE_PREVIEW : CameraDevice.TEMPLATE_STILL_CAPTURE);
+                 request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+-                request.set(CaptureRequest.SENSOR_PIXEL_MODE, mode);
++                if (!unitZoom) request.set(CaptureRequest.SENSOR_PIXEL_MODE, mode);
+                 if (zslOff) request.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                 if (reader.getImageFormat() == ImageFormat.JPEG) request.set(CaptureRequest.JPEG_QUALITY, (byte) 85);
+-                if (unitZoom) request.set(CaptureRequest.CONTROL_ZOOM_RATIO, requestZoom);
++                if (!unitZoom || crop != null || !PongMaximumJpeg.configure(sensorId, sensor, output, request))
++                    throw new IllegalStateException("Not a qualified maximum JPEG request");
+                 if (crop != null) request.set(CaptureRequest.SCALER_CROP_REGION, crop);
+                 request.addTarget(reader.getSurface());
+                 session.get().capture(request.build(), new CameraCaptureSession.CaptureCallback() {

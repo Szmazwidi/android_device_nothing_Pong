@@ -1,0 +1,17 @@
+Subject: [PATCH] datarmnet: release an orphaned CTL RX skb through the networking API
+
+Pong 6.18. When no client owns an IPA packet, drop the skb reference
+including its data and destructor. Leave the client handoff unchanged.
+GPL-2.0-only.
+
+--- a/mobile1073/datarmnet/core/rmnet_ctl_client.c
++++ b/mobile1073/datarmnet/core/rmnet_ctl_client.c
+@@ -90,7 +90,7 @@
+ 			skb->protocol = htons(ETH_P_MAP);
+ 			client->hooks.ctl_dl_client_hook(skb);
+ 		} else {
+-			kfree(skb);
++			kfree_skb(skb);
+ 		}
+ 
+ 		rcu_read_unlock();

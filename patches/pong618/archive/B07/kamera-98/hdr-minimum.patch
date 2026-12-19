@@ -1,0 +1,14 @@
+diff --git a/media/libstagefright/MPEG4Writer.cpp b/media/libstagefright/MPEG4Writer.cpp
+index a8ac7eafcb..6d91d3d78c 100644
+--- a/media/libstagefright/MPEG4Writer.cpp
++++ b/media/libstagefright/MPEG4Writer.cpp
+@@ -4872,7 +4872,8 @@ void MPEG4Writer::Track::writeMdcvAndClliBoxes() {
+     mOwner->writeInt16(whitePointX);
+     mOwner->writeInt16(whitePointY);
+     mOwner->writeInt32(maxDisplayMasteringLuminance * 10000);
+-    mOwner->writeInt32(minDisplayMasteringLuminance * 10000);
++    // HDRStaticInfo Type 1 already stores the minimum in 0.0001 cd/m^2, as does mdcv.
++    mOwner->writeInt32(minDisplayMasteringLuminance);
+     mOwner->endBox();  // mdcv.
+ 
+     mOwner->beginBox("clli");

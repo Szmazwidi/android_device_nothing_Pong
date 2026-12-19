@@ -1,0 +1,32 @@
+--- a/system/etc/vintf/compatibility_matrix.device.xml
++++ b/system/etc/vintf/compatibility_matrix.device.xml
+@@ -1935,4 +1935,12 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
++    <hal format="hidl" optional="true">
++        <name>vendor.qti.hardware.dsp</name>
++        <version>1.0</version>
++        <interface>
++            <name>IDspService</name>
++            <instance>dspcdsplab</instance>
++        </interface>
++    </hal>
+ </compatibility-matrix>
+--- /dev/null
++++ b/vendor/etc/vintf/manifest/manifest-pong-cdsp-lab.xml
+@@ -0,0 +1,7 @@
++<manifest version="1.0" type="device">
++    <hal format="hidl">
++        <name>vendor.qti.hardware.dsp</name>
++        <transport>hwbinder</transport>
++        <fqname>@1.0::IDspService/dspcdsplab</fqname>
++    </hal>
++</manifest>
+--- a/vendor/etc/selinux/vendor_file_contexts
++++ b/vendor/etc/selinux/vendor_file_contexts
+@@ -1110,3 +1110,4 @@
+ /vendor/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.nothing                         u:object_r:hal_fingerprint_default_exec:s0
+ /sys/devices/platform/soc/3d00000\.qcom,kgsl-3d0/kgsl/kgsl-3d0/max_gpuclk    u:object_r:sysfs_kgsl_gpuclk:s0
+ /sys/devices/platform/soc/soc:qcom,svm_neuron_block/soc:qcom,svm_neuron_block:application/blk_name  u:object_r:vendor_sysfs_svm_neuron:s0
++/vendor/bin/dspcdsplab                  u:object_r:vendor_dspservice_exec:s0

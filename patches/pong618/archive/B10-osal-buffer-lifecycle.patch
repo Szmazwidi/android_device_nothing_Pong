@@ -1,0 +1,264 @@
+diff --git a/ar_osal/Android.bp b/ar_osal/Android.bp
+index 51fb70a..7b0eb61 100644
+--- a/ar_osal/Android.bp
++++ b/ar_osal/Android.bp
+@@ -11,6 +11,10 @@ cc_library_shared {
+     ],
+     owner: "qti",
+     vendor: true,
++    sanitize: {
++        cfi: true,
++        integer_overflow: true,
++    },
+ 
+     cflags: [
+         "-D_ANDROID_",
+diff --git a/ar_osal/src/linux/qcom/ar_osal_shmem_db.c b/ar_osal/src/linux/qcom/ar_osal_shmem_db.c
+index 3fc6274..05472d8 100644
+--- a/ar_osal/src/linux/qcom/ar_osal_shmem_db.c
++++ b/ar_osal/src/linux/qcom/ar_osal_shmem_db.c
+@@ -53,6 +53,20 @@ static ar_shmem_pdata_t *pdata = NULL;
+ 
+ static pthread_mutex_t ar_shmem_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
++static void ar_shmem_close_devices(void)
++{
++    if (pdata->armem_fd_cma >= 0)
++        close(pdata->armem_fd_cma);
++    if (pdata->dmabuf_fd_cma >= 0)
++        close(pdata->dmabuf_fd_cma);
++    if (pdata->armem_fd >= 0)
++        close(pdata->armem_fd);
++    if (pdata->dmabuf_fd >= 0)
++        close(pdata->dmabuf_fd);
++    free(pdata);
++    pdata = NULL;
++}
++
+ /**
+  * \brief ar_shmem_validate_sys_id
+  *       internal function to validate supported SYS IDs.
+@@ -112,6 +126,11 @@ int32_t ar_shmem_init(void)
+       goto end;
+     }
+ 
++    pdata->dmabuf_fd = -1;
++    pdata->armem_fd = -1;
++    pdata->dmabuf_fd_cma = -1;
++    pdata->armem_fd_cma = -1;
++
+ #ifdef AR_OSAL_USE_CUTILS
+     use_uncached_heap = property_get_bool("vendor.audio.gsl.shmem.dmaheap.uncached", false);
+ #endif
+@@ -133,7 +152,6 @@ int32_t ar_shmem_init(void)
+     if (pdata->armem_fd < 0) {
+       status = AR_ENOTEXIST;
+       AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s armem fd open failed %s status %d\n", __func__, AR_MEM_DRIVER_PATH, status);
+-      close(pdata->dmabuf_fd);
+       goto end;
+     }
+     AR_LOG_INFO(AR_OSAL_SHMEM_LOG_TAG,"%s armem fd open success %s\n", __func__, AR_MEM_DRIVER_PATH);
+@@ -145,29 +163,27 @@ int32_t ar_shmem_init(void)
+     if(pdata->dmabuf_cma_mem_enabled) {
+         /*Check if dma_buf heap initialize the dmabuf_handle to invalid handle */
+         pdata->dmabuf_fd_cma = open(DMABUF_SYS_HEAP_PATH_CMA, O_RDONLY | O_CLOEXEC);
+-        if (pdata->dmabuf_fd_cma <= 0) {
++        if (pdata->dmabuf_fd_cma < 0) {
+           AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s:dmabuf fd cma dev open failed errno:%d\n",
+             __func__, pdata->dmabuf_fd_cma);
+           status = AR_ENOTEXIST;
+-          close(pdata->armem_fd);
+-          close(pdata->dmabuf_fd);
+           goto end;
+         }
+ 
+         pdata->armem_fd_cma = open(AR_MEM_DRIVER_PATH_CMA, O_RDWR);
+-        if (pdata->armem_fd_cma <= 0) {
++        if (pdata->armem_fd_cma < 0) {
+           status = AR_ENOTEXIST;
+           AR_LOG_ERR("%s armem fd cma open failed %s status %d\n",
+             __func__, AR_MEM_DRIVER_PATH_CMA, status);
+-          close(pdata->armem_fd);
+-          close(pdata->dmabuf_fd);
+-          close(pdata->dmabuf_fd_cma);
+           goto end;
+         }
+ 
+     }
+ 
+  end:
++    if (status != AR_EOK && pdata) {
++        ar_shmem_close_devices();
++    }
+     pthread_mutex_unlock(&ar_shmem_lock);
+     return status;
+ }
+@@ -220,6 +236,7 @@ int32_t ar_shmem_alloc(_Inout_ ar_shmem_info *info)
+       goto end;
+     }
+ 
++    info->vaddr = NULL;
+     info->ipa_lsw = 0;
+     info->ipa_msw = 0;
+     info->metadata = 0;
+@@ -237,7 +254,7 @@ int32_t ar_shmem_alloc(_Inout_ ar_shmem_info *info)
+           AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s: DMA heap alloc failed, errno: %d\n",
+              __func__, status);
+           status = AR_ENOMEMORY;
+-          goto end;
++          goto free_handle;
+         }
+     }
+     else {
+@@ -246,22 +263,22 @@ int32_t ar_shmem_alloc(_Inout_ ar_shmem_info *info)
+           AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s: DMA heap alloc failed, errno: %d\n",
+              __func__, status);
+           status = AR_ENOMEMORY;
+-          goto end;
++          goto free_handle;
+         }
+     }
+ 
++    shmem_handle->heap_fd = heap_data.fd;
+     info->vaddr = mmap(0, info->buf_size,
+ 		       PROT_READ | PROT_WRITE, MAP_SHARED,
+ 		       heap_data.fd, 0);
+     if (info->vaddr == MAP_FAILED) {
+       AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s: mmap failed \n", __func__);
+       status = AR_ENOMEMORY;
+-      goto err1;
++      goto close_buffer;
+     }
+ 
+     if ((uint64_t)info->vaddr % SHMEM_4K_ALIGNMENT) {
+         AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG, "Error: 4k alignment check failed vaddr(0x%pK)", info->vaddr);
+-        info->vaddr = NULL;
+         status = AR_EUNEXPECTED;
+         goto err2;
+     }
+@@ -275,14 +292,12 @@ int32_t ar_shmem_alloc(_Inout_ ar_shmem_info *info)
+       goto err2;
+     }
+ 
+-    shmem_handle->heap_fd = heap_data.fd;
+     shmem_handle->dma_sync_flag = true;
+-    info->metadata = (uint64_t)shmem_handle;
+     info->ipa_lsw = shmem_handle->heap_fd;
+     AR_LOG_VERBOSE(AR_OSAL_SHMEM_LOG_TAG," SHMEM: cached|memory_type(0x%x)|index_type(0x%x) buf_size(0x%x)|vaddr(0x%pK)| ipa_lsw(0x%x)| status(0x%x) ",
+ 		   info->mem_type, info->index_type, info->buf_size, info->vaddr, info->ipa_lsw, status);
+      if (((info->flags) & (1 << AR_SHMEM_SHIFT_HW_ACCELERATOR_FLAG)) && pdata->dmabuf_cma_mem_enabled) {
+-        if (pdata->armem_fd_cma) {
++        if (pdata->armem_fd_cma >= 0) {
+             status = ioctl(pdata->armem_fd_cma, IOCTL_MAP_PHYS_ADDR, info->ipa_lsw);
+         } else {
+             status = AR_ENOTEXIST;
+@@ -296,14 +311,22 @@ int32_t ar_shmem_alloc(_Inout_ ar_shmem_info *info)
+         __func__, status);
+       goto err2;
+     }
++    info->metadata = (uint64_t)shmem_handle;
+     goto end;
+ 
+  err2:
++    if (shmem_handle->dma_sync_flag) {
++        sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW;
++        if (ioctl(shmem_handle->heap_fd, DMA_BUF_IOCTL_SYNC, &sync) < 0)
++            AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG, "%s: ending DMA access failed, errno %d", __func__, errno);
++    }
+     munmap(info->vaddr, info->buf_size);
+-    shmem_handle->dma_sync_flag = false;
+ 
+- err1:
++ close_buffer:
++    info->vaddr = NULL;
++    info->ipa_lsw = 0;
+     close(shmem_handle->heap_fd);
++ free_handle:
+     free(shmem_handle);
+ 
+  end:
+@@ -371,9 +394,9 @@ int32_t ar_shmem_free(_In_ ar_shmem_info *info)
+       shmem_handle->dma_sync_flag = false;
+     }
+     munmap(info->vaddr, info->buf_size);
+-    if (shmem_handle->heap_fd) {
++    if (shmem_handle->heap_fd >= 0) {
+         if (((info->flags) & (1 << AR_SHMEM_SHIFT_HW_ACCELERATOR_FLAG)) && pdata->dmabuf_cma_mem_enabled) {
+-            if (pdata->armem_fd_cma) {
++            if (pdata->armem_fd_cma >= 0) {
+                 status = ioctl(pdata->armem_fd_cma, IOCTL_UNMAP_PHYS_ADDR, shmem_handle->heap_fd);
+             } else {
+                 status = AR_ENOTEXIST;
+@@ -486,17 +509,15 @@ int32_t ar_shmem_map(_Inout_ ar_shmem_info *info)
+ 
+     if ((uint64_t)info->vaddr % SHMEM_4K_ALIGNMENT) {
+         AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG, "Error: 4k alignment check failed vaddr(0x%pK)", info->vaddr);
+-        info->vaddr = NULL;
+         status = AR_EUNEXPECTED;
+         goto err2;
+     }
+-    info->metadata = (uint64_t)shmem_handle;
+     info->ipa_lsw = info->pa_lsw;
+     AR_LOG_VERBOSE(AR_OSAL_SHMEM_LOG_TAG," SHMEM: memory_type(0x%x)|index_type(0x%x)"
+                    "buf_size(0x%x)|vaddr(0x%pK)| ipa_lsw(0x%x)| status(0x%x) ",info->mem_type,
+                     info->index_type, info->buf_size, info->vaddr, info->ipa_lsw, status);
+     if (((info->flags) & (1 << AR_SHMEM_SHIFT_HW_ACCELERATOR_FLAG)) && pdata->dmabuf_cma_mem_enabled) {
+-        if (pdata->armem_fd_cma) {
++        if (pdata->armem_fd_cma >= 0) {
+             status = ioctl(pdata->armem_fd_cma, IOCTL_MAP_PHYS_ADDR, info->ipa_lsw);
+         } else {
+             status = AR_ENOTEXIST;
+@@ -509,9 +530,14 @@ int32_t ar_shmem_map(_Inout_ ar_shmem_info *info)
+         AR_LOG_ERR(AR_OSAL_SHMEM_LOG_TAG,"%s:Physical address map failed status %d\n", __func__, status);
+         goto err2;
+     }
++    info->metadata = (uint64_t)shmem_handle;
+     goto end;
+ 
+ err2:
++    if (info->vaddr != MAP_FAILED)
++        munmap(info->vaddr, info->buf_size);
++    info->vaddr = NULL;
++    info->ipa_lsw = 0;
+     free(shmem_handle);
+ end:
+     pthread_mutex_unlock(&ar_shmem_lock);
+@@ -574,9 +600,9 @@ int32_t ar_shmem_unmap(_In_ ar_shmem_info *info)
+     }
+ 
+     munmap(info->vaddr, info->buf_size);
+-    if (shmem_handle->heap_fd) {
+-        if (((info->flags) & (1 << AR_SHMEM_SHIFT_HW_ACCELERATOR_FLAG) && pdata->dmabuf_cma_mem_enabled)) {
+-            if (pdata->armem_fd_cma) {
++    if (shmem_handle->heap_fd >= 0) {
++        if ((info->flags & (1 << AR_SHMEM_SHIFT_HW_ACCELERATOR_FLAG)) && pdata->dmabuf_cma_mem_enabled) {
++            if (pdata->armem_fd_cma >= 0) {
+                 status = ioctl(pdata->armem_fd_cma, IOCTL_UNMAP_PHYS_ADDR, shmem_handle->heap_fd);
+             } else {
+                 status = AR_ENOTEXIST;
+@@ -689,24 +715,7 @@ int32_t ar_shmem_deinit(void)
+     return AR_EOK;
+   }
+ 
+-  if (pdata->dmabuf_fd){
+-    close(pdata->dmabuf_fd);
+-  }
+-
+-  if (pdata->armem_fd){
+-    close(pdata->armem_fd);
+-  }
+-
+-  if (pdata->dmabuf_fd_cma){
+-    close(pdata->dmabuf_fd_cma);
+-  }
+-
+-  if (pdata->armem_fd_cma){
+-    close(pdata->armem_fd_cma);
+-  }
+-
+-  free(pdata);
+-  pdata = NULL;
++  ar_shmem_close_devices();
+   pthread_mutex_unlock(&ar_shmem_lock);
+ 
+   return AR_EOK;

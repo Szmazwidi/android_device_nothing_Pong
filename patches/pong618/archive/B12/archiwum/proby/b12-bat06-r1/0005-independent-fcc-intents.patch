@@ -1,0 +1,119 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -423,6 +423,43 @@
+ 	bool valid;
+ 	u32 value;
+ };
++
++enum pong_bat_fcc_origin {
++	PONG_FCC_THERMAL,
++	PONG_FCC_RESTRICT,
++	PONG_FCC_REPLAY,
++};
++
++/* A failed reduction is still a constraint on other request origins.
++ * Only a new acknowledged request by the same origin supersedes it.
++ * This is local intent, not proof of enforcement by the firmware.
++ */
++static void pong_bat_update_pending(struct pong_bat_limit *pending,
++				    u32 requested, u32 previous, int rc)
++{
++	u32 ceiling = pending->valid ? pending->value : previous;
++
++	if (!rc) {
++		pending->valid = false;
++	} else if ((rc == -ETIMEDOUT || rc == -ENOTCONN || rc == -EIO) &&
++		   requested < ceiling) {
++		pending->valid = true;
++		pending->value = requested;
++	}
++}
++
++static u32 pong_bat_pending_cap(u32 value,
++				const struct pong_bat_limit *thermal,
++				const struct pong_bat_limit *restrict_limit,
++				enum pong_bat_fcc_origin origin)
++{
++	if (origin != PONG_FCC_THERMAL && thermal->valid && thermal->value < value)
++		value = thermal->value;
++	if (origin != PONG_FCC_RESTRICT && restrict_limit->valid &&
++	    restrict_limit->value < value)
++		value = restrict_limit->value;
++	return value;
++}
+ 
+ static void pong_bat_remember_limit(struct pong_bat_limit *limit, u32 value,
+ 				    int rc, u32 previous_fcc)
+@@ -493,6 +530,8 @@
+ 	u32				thermal_fcc_ua;
+ 	u32				restrict_fcc_ua;
+ 	struct pong_bat_limit		replay_fcc;
++	struct pong_bat_limit			pending_thermal_fcc;
++	struct pong_bat_limit			pending_restrict_fcc;
+ 	u32				thermal_fcc_step;
+ 	u32				connector_type;
+ 	u32				usb_prev_mode;
+@@ -2630,7 +2669,8 @@
+ }
+ 
+ static int __battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
+-					u32 fcc_ua, u32 previous_fcc)
++					u32 fcc_ua, u32 previous_fcc,
++					enum pong_bat_fcc_origin origin)
+ {
+ 	int rc;
+ 
+@@ -2639,6 +2679,8 @@
+ 		fcc_ua = min_t(u32, fcc_ua, bcdev->thermal_fcc_ua);
+ 	}
+ 
++	fcc_ua = pong_bat_pending_cap(fcc_ua, &bcdev->pending_thermal_fcc,
++				     &bcdev->pending_restrict_fcc, origin);
+ 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_BATTERY],
+ 				BATT_CHG_CTRL_LIM, fcc_ua);
+ 	pong_bat_remember_limit(&bcdev->replay_fcc, fcc_ua, rc, previous_fcc);
+@@ -2678,7 +2720,9 @@
+ 	prev_fcc_ua = bcdev->thermal_fcc_ua;
+ 	bcdev->thermal_fcc_ua = fcc_ua;
+ 
+-	rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc);
++	rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc,
++					    PONG_FCC_THERMAL);
++	pong_bat_update_pending(&bcdev->pending_thermal_fcc, fcc_ua, prev_fcc_ua, rc);
+ 	if (!rc)
+ 		bcdev->curr_thermal_level = val;
+ 	else
+@@ -2878,7 +2922,8 @@
+ 	mutex_lock(&bcdev->limits_lock);
+ 	if (bcdev->replay_fcc.valid) {
+ 		rc = __battery_psy_set_charge_current(bcdev,
+-				bcdev->replay_fcc.value, bcdev->replay_fcc.value);
++				bcdev->replay_fcc.value, bcdev->replay_fcc.value,
++				PONG_FCC_REPLAY);
+ 		if (rc < 0)
+ 			pr_err("Failed to replay FCC (%u uA), rc=%d\n",
+ 				bcdev->replay_fcc.value, rc);
+@@ -3287,7 +3332,9 @@
+ 	prev_fcc_ua = bcdev->restrict_fcc_ua;
+ 	bcdev->restrict_fcc_ua = fcc_ua;
+ 	if (bcdev->restrict_chg_en) {
+-		rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc);
++		rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc,
++					    PONG_FCC_RESTRICT);
++		pong_bat_update_pending(&bcdev->pending_restrict_fcc, fcc_ua, prev_fcc_ua, rc);
+ 		if (rc < 0) {
+ 			bcdev->restrict_fcc_ua = prev_fcc_ua;
+ 			return rc;
+@@ -3336,7 +3383,11 @@
+ 	prev = bcdev->restrict_chg_en;
+ 	bcdev->restrict_chg_en = val;
+ 	rc = __battery_psy_set_charge_current(bcdev, bcdev->restrict_chg_en ?
+-			bcdev->restrict_fcc_ua : bcdev->thermal_fcc_ua, previous_fcc);
++			bcdev->restrict_fcc_ua : bcdev->thermal_fcc_ua, previous_fcc,
++			PONG_FCC_RESTRICT);
++	pong_bat_update_pending(&bcdev->pending_restrict_fcc,
++		val ? bcdev->restrict_fcc_ua : UINT_MAX,
++		prev ? bcdev->restrict_fcc_ua : UINT_MAX, rc);
+ 	if (rc < 0) {
+ 		bcdev->restrict_chg_en = prev;
+ 		return rc;

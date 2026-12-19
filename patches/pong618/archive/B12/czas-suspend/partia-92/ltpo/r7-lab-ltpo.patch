@@ -1,0 +1,64 @@
+--- /dev/null
++++ b/sepolicy/vendor/pong_ltpo_trial.te
+@@ -0,0 +1,29 @@
++# Lab-only LTPO; no shell access to sysfs or the HAL Binder endpoint.
++hal_attribute(pong_ltpo)
++type vendor_pong_ltpo, domain;
++type vendor_pong_ltpo_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(vendor_pong_ltpo)
++hal_server_domain(vendor_pong_ltpo, hal_pong_ltpo)
++binder_use(vendor_pong_ltpo)
++
++type vendor_pong_ltpo_client, domain;
++type vendor_pong_ltpo_client_exec, exec_type, vendor_file_type, file_type;
++init_daemon_domain(vendor_pong_ltpo_client)
++hal_client_domain(vendor_pong_ltpo_client, hal_pong_ltpo)
++binder_use(vendor_pong_ltpo_client)
++binder_call(hal_pong_ltpo_client, hal_pong_ltpo_server)
++
++type vendor_pong_ltpo_service, service_manager_type, hal_service_type;
++hal_attribute_service(hal_pong_ltpo, vendor_pong_ltpo_service)
++
++type vendor_pong_ltpo_sfm, fs_type, sysfs_type;
++type vendor_pong_ltpo_param, fs_type, sysfs_type;
++allow vendor_pong_ltpo sysfs:dir search;
++allow vendor_pong_ltpo_client sysfs:dir search;
++allow vendor_pong_ltpo vendor_pong_ltpo_sfm:file { getattr open read write };
++allow vendor_pong_ltpo_client vendor_pong_ltpo_param:file { getattr open read };
++# Explicit, nonpersistent laboratory control; no generic vendor property grant.
++
++
++
++write_logd(vendor_pong_ltpo_client)
+--- /dev/null
++++ b/sepolicy/private/pong_ltpo_command.te
+@@ -0,0 +1,2 @@
++system_internal_prop(pong_ltpo_cmd_prop)
++set_prop(shell, pong_ltpo_cmd_prop)
+--- a/sepolicy/vendor/file_contexts
++++ b/sepolicy/vendor/file_contexts
+@@ -69,3 +69,5 @@
+ /vendor/lib64/libpong_cdsp_listener_v1\.so u:object_r:same_process_hal_file:s0
+ 
+ /vendor/bin/pong-cdsprpcd u:object_r:vendor_cdsprpcd_exec:s0
++/vendor/bin/hw/pong-ltpo-trial-service u:object_r:vendor_pong_ltpo_exec:s0
++/vendor/bin/hw/pong-ltpo-trial-client u:object_r:vendor_pong_ltpo_client_exec:s0
+--- /dev/null
++++ b/sepolicy/vendor/service_contexts
+@@ -0,0 +1 @@
++custom.hardware.display.ltpo.ILtpoControl/default u:object_r:vendor_pong_ltpo_service:s0
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -67,3 +67,5 @@
+ genfscon sysfs /devices/virtual/input/input3/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/virtual/misc/fastrpc-cdsp-secure/wakeup u:object_r:sysfs_wakeup:s0
+ genfscon sysfs /devices/virtual/misc/fastrpc-cdsp/wakeup u:object_r:sysfs_wakeup:s0
++genfscon sysfs /panel_feature/skip_frame_mode u:object_r:vendor_pong_ltpo_sfm:s0
++genfscon sysfs /module/msm_drm/parameters/pong_ltpo_trial u:object_r:vendor_pong_ltpo_param:s0
+--- a/sepolicy/private/property_contexts
++++ b/sepolicy/private/property_contexts
+@@ -15,3 +15,4 @@
+ 
+ sys.pong.camera.health_started    u:object_r:pong_camera_health_prop:s0 exact int
+ sys.pong.camera.refresh_needed    u:object_r:pong_camera_health_prop:s0 exact int
++sys.pong.ltpo.command u:object_r:pong_ltpo_cmd_prop:s0 exact enum idle start probe pulse

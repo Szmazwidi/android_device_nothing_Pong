@@ -1,0 +1,175 @@
+--- a/drivers/soc/qcom/qti_pmic_glink.c
++++ b/drivers/soc/qcom/qti_pmic_glink.c
+@@ -50,7 +50,8 @@
+  * @rx_list:		list for rx messages
+  * @dev_list:		list for pmic_glink_dev_list
+  * @state:		indicates when remote subsystem is up/down
+- * @prev_state:		previous state of remote subsystem
++ * @announce_bind:	current endpoint can report UP, protected by client_lock
++ * @clients_down:	DOWN has already been published to the clients
+  * @child_probed:	indicates when the children are probed
+  * @log_filter:		message owner filter for logging
+  * @log_enable:		enables message logging
+@@ -63,7 +64,6 @@
+  * @pdr_handle:		handle to PDR notifier
+  * @pdr_service_name:	protection domain service name
+  * @pdr_path_name:	protection domain path name
+- * @pdr_state:		protection domain service state
+  */
+ struct pmic_glink_dev {
+ 	struct rpmsg_device	*rpdev;
+@@ -82,7 +82,8 @@
+ 	u64			rx_seq; /* protected by rx_lock */
+ 	struct list_head	dev_list;
+ 	atomic_t		state;
+-	atomic_t		prev_state;
++	bool			announce_bind;
++	bool			clients_down;
+ 	bool			child_probed;
+ 	u32			log_filter;
+ 	bool			log_enable;
+@@ -93,7 +94,6 @@
+ 	void			*pdr_handle;
+ 	const char		*pdr_service_name;
+ 	const char		*pdr_path_name;
+-	atomic_t		pdr_state;
+ };
+ 
+ /**
+@@ -170,12 +170,22 @@
+ 					enum pmic_glink_state state)
+ {
+ 	struct pmic_glink_client *pos;
++	bool down = state == PMIC_GLINK_STATE_DOWN;
+ 
+ 	pm_stay_awake(pgdev->dev);
+ 
+ 	mutex_lock(&pgdev->client_lock);
++	/* A DOWN received after probe supersedes that probe's pending UP. */
++	if (!down && (!pgdev->announce_bind || !atomic_read(&pgdev->state)))
++		goto unlock;
++	pgdev->announce_bind = false;
++	if (pgdev->clients_down == down)
++		goto unlock;
++
++	WRITE_ONCE(pgdev->clients_down, down);
+ 	list_for_each_entry(pos, &pgdev->client_dev_list, node)
+ 		pos->state_cb(pos->priv, state);
++unlock:
+ 	mutex_unlock(&pgdev->client_lock);
+ 
+ 	pm_relax(pgdev->dev);
+@@ -193,7 +203,6 @@
+ 
+ 	switch (code) {
+ 	case QCOM_SSR_BEFORE_SHUTDOWN:
+-		atomic_set(&pgdev->prev_state, code);
+ 		pmic_glink_notify_clients(pgdev, PMIC_GLINK_STATE_DOWN);
+ 		break;
+ 	case QCOM_SSR_AFTER_POWERUP:
+@@ -222,7 +231,6 @@
+ 		pmic_glink_dbg(pgdev, "PD state down for %s\n",
+ 				pgdev->pdr_service_name);
+ 		pmic_glink_notify_clients(pgdev, PMIC_GLINK_STATE_DOWN);
+-		atomic_set(&pgdev->pdr_state, state);
+ 		break;
+ 	case SERVREG_SERVICE_STATE_UP:
+ 		/*
+@@ -284,7 +292,8 @@
+ 
+ 	down_read(&client->pgdev->rpdev_sem);
+ 
+-	if (!client->pgdev->rpdev || !atomic_read(&client->pgdev->state)) {
++	if (!client->pgdev->rpdev || !atomic_read(&client->pgdev->state) ||
++	    READ_ONCE(client->pgdev->clients_down)) {
+ 		pr_err("Error in sending data for client %s\n", client->name);
+ 		up_read(&client->pgdev->rpdev_sem);
+ 		return -ENOTCONN;
+@@ -373,11 +382,15 @@
+ 	client->state_cb = client_data->state_cb;
+ 
+ 	mutex_lock(&pgdev->client_lock);
+-	rc = idr_alloc(&pgdev->client_idr, client, client->id, client->id + 1,
+-			GFP_KERNEL);
++	if (pgdev->clients_down || !atomic_read(&pgdev->state))
++		rc = -EPROBE_DEFER;
++	else
++		rc = idr_alloc(&pgdev->client_idr, client, client->id,
++			       client->id + 1, GFP_KERNEL);
+ 	if (rc < 0) {
+-		pr_err("Error in allocating idr for client %s, rc=%d\n",
+-			client->name, rc);
++		if (rc != -EPROBE_DEFER)
++			pr_err("Error in allocating idr for client %s, rc=%d\n",
++			       client->name, rc);
+ 		mutex_unlock(&pgdev->client_lock);
+ 		kfree(client->name);
+ 		kfree(client);
+@@ -567,6 +580,7 @@
+ 	/* Keep the channel reserved until work from this binding is finished. */
+ 	cancel_work_sync(&pgdev->init_work);
+ 	flush_workqueue(pgdev->rx_wq);
++	pmic_glink_notify_clients(pgdev, PMIC_GLINK_STATE_DOWN);
+ 	down_write(&pgdev->rpdev_sem);
+ 	pgdev->rpdev = NULL;
+ 	up_write(&pgdev->rpdev_sem);
+@@ -579,22 +593,25 @@
+ 	struct device_link *link;
+ 	unsigned long flags;
+ 
+-	guard(mutex)(&pmic_glink_dev_lock);
+-	pgdev = get_pmic_glink_from_rpdev(rpdev);
+-	if (!pgdev)
+-		return -EPROBE_DEFER;
+-
+-	link = device_link_add(&rpdev->dev, pgdev->dev, DL_FLAG_AUTOPROBE_CONSUMER);
+-	if (!link)
+-		return -EINVAL;
+-	if (READ_ONCE(link->status) != DL_STATE_CONSUMER_PROBE)
+-		return -EPROBE_DEFER;
+-
++	scoped_guard(mutex, &pmic_glink_dev_lock) {
++		pgdev = get_pmic_glink_from_rpdev(rpdev);
++		if (!pgdev)
++			return -EPROBE_DEFER;
++
++		link = device_link_add(&rpdev->dev, pgdev->dev, DL_FLAG_AUTOPROBE_CONSUMER);
++		if (!link)
++			return -EINVAL;
++		if (READ_ONCE(link->status) != DL_STATE_CONSUMER_PROBE)
++			return -EPROBE_DEFER;
++	}
++
++	guard(mutex)(&pgdev->client_lock);
+ 	down_write(&pgdev->rpdev_sem);
+ 	if (pgdev->rpdev) {
+ 		up_write(&pgdev->rpdev_sem);
+ 		return -EBUSY;
+ 	}
++	pgdev->announce_bind = true;
+ 	pgdev->rpdev = rpdev;
+ 	atomic_set(&pgdev->state, 1);
+ 	spin_lock_irqsave(&pmic_glink_endpoint_lock, flags);
+@@ -654,12 +671,7 @@
+ 	if (!atomic_read(&pgdev->state))
+ 		return;
+ 
+-	if (atomic_read(&pgdev->pdr_state) == SERVREG_SERVICE_STATE_DOWN ||
+-	    atomic_read(&pgdev->prev_state) == QCOM_SSR_BEFORE_SHUTDOWN) {
+-		pmic_glink_notify_clients(pgdev, PMIC_GLINK_STATE_UP);
+-		atomic_set(&pgdev->pdr_state, SERVREG_SERVICE_STATE_UP);
+-		atomic_set(&pgdev->prev_state, QCOM_SSR_AFTER_POWERUP);
+-	}
++	pmic_glink_notify_clients(pgdev, PMIC_GLINK_STATE_UP);
+ 
+ 	if (pgdev->child_probed)
+ 		return;
+@@ -749,8 +761,6 @@
+ 	spin_lock_init(&pgdev->rx_lock);
+ 	mutex_init(&pgdev->client_lock);
+ 	idr_init(&pgdev->client_idr);
+-	atomic_set(&pgdev->prev_state, QCOM_SSR_BEFORE_POWERUP);
+-	atomic_set(&pgdev->pdr_state, SERVREG_SERVICE_STATE_UNINIT);
+ 
+ 	pgdev->ipc_log = ipc_log_context_create(NUM_LOG_PAGES,
+ 						pgdev->channel_name, 0);

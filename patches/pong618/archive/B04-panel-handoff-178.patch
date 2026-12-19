@@ -1,0 +1,112 @@
+Subject: [PATCH] drm/display: reject incomplete panel status reads and identify first handoff failure
+
+Pong NXP175 recorded an empty reply, then power mode 0x08, followed by
+a TE timeout. Propagate transport errors, reject incomplete replies and
+stop before a later result can overwrite the failure. Keep the existing
+retry, TE check, watchdog, ESD recovery and all timeout values.
+
+Report the first WR_PTR timeout and return, status reply class and
+completed TE waits. Use the existing CTL read and locked TE history.
+No additional DSI commands or register reads.
+
+Local adaptation against the 6.18.66 input381, R3 and TE93 lab overlay.
+Pong integration and hardware observations by Szmazwidi with OpenAI Codex.
+---
+--- a/display/msm/sde/sde_encoder_phys_cmd.c
++++ b/display/msm/sde/sde_encoder_phys_cmd.c
+@@ -1978,9 +1978,26 @@
+ 
+ 	if (ret == -ETIMEDOUT) {
+ 		struct sde_hw_ctl *ctl = phys_enc->hw_ctl;
+-
+-		if (ctl && ctl->ops.get_start_state)
+-			frame_pending = ctl->ops.get_start_state(ctl);
++		struct sde_encoder_phys_cmd_te_timestamp *last;
++		s64 rd_us = -1;
++		int start = -1;
++
++		if (ctl && ctl->ops.get_start_state) {
++			start = ctl->ops.get_start_state(ctl);
++			frame_pending = start;
++		}
++
++		/* Sample the existing read-pointer history before the ESD fallback. */
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		if (!list_empty(&cmd_enc->te_timestamp_list)) {
++			last = list_last_entry(&cmd_enc->te_timestamp_list,
++					       struct sde_encoder_phys_cmd_te_timestamp, list);
++			rd_us = ktime_to_us(last->timestamp);
++		}
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++		pr_info_once("PONG_WRPTR timeout ctl=%d retire=%d kick=%d rd_us=%lld ms=%d\n",
++			     start, atomic_read(&phys_enc->pending_retire_fence_cnt),
++			     atomic_read(&phys_enc->pending_kickoff_cnt), rd_us, timeout_ms);
+ 
+ 		ret = (frame_pending || sde_connector_esd_status(phys_enc->connector)) ? ret : 0;
+ 
+@@ -2011,6 +2028,9 @@
+ 			sde_encoder_helper_hw_fence_sw_override(phys_enc, ctl);
+ 	}
+ 
++	pr_info_once("PONG_WRPTR first_exit rc=%d retire=%d kick=%d\n", ret,
++		     atomic_read(&phys_enc->pending_retire_fence_cnt),
++		     atomic_read(&phys_enc->pending_kickoff_cnt));
+ 	cmd_enc->wr_ptr_wait_success = (ret == 0) ? true : false;
+ 	return ret;
+ }
+--- a/display/msm/dsi/dsi_ctrl.c
++++ b/display/msm/dsi/dsi_ctrl.c
+@@ -1846,6 +1846,17 @@
+ 
+ 	/* parse the data read from panel */
+ 	cmd = buff[header_offset];
++	if (msg->type == MIPI_DSI_DCS_READ && msg->tx_len == 1 && msg->tx_buf &&
++	    *(const u8 *)msg->tx_buf == MIPI_DCS_GET_POWER_MODE && msg->rx_len == 1) {
++		/* The controller has already consumed the reply. Do not read it twice. */
++		if (cmd == MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE)
++			pr_info_once("PONG_DCS type=%#x bytes=%u dma=%d power=%#x\n",
++				     (u8)cmd, hw_read_cnt, wait_rc, buff[1]);
++		else
++			pr_info_once("PONG_DCS other=%#x bytes=%u dma=%d\n",
++				     (u8)cmd, hw_read_cnt, wait_rc);
++	}
++
+ 	if (strict && !((rlen == 1 &&
+ 			(cmd == MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE ||
+ 			 cmd == MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE)) ||
+--- a/display/msm/dsi/dsi_display.c
++++ b/display/msm/dsi/dsi_display.c
+@@ -867,15 +867,16 @@
+ 		}
+ 
+ 		rc = dsi_ctrl_cmd_transfer(ctrl->ctrl, &cmds[i]);
+-		if (rc <= 0) {
+-			DSI_ERR("rx cmd transfer failed rc=%d\n", rc);
+-		} else {
+-			memcpy(config->return_buf + start,
+-				config->status_buf, lenp[i]);
+-			start += lenp[i];
+-		}
+-
+ 		dsi_ctrl_transfer_unprepare(ctrl->ctrl, cmds[i].ctrl_flags);
++
++		/* A later command must not hide a missing status byte. */
++		if (rc <= 0 || rc < lenp[i]) {
++			DSI_ERR("rx cmd transfer failed rc=%d need=%d\n", rc, lenp[i]);
++			return rc < 0 ? rc : -EIO;
++		}
++
++		memcpy(config->return_buf + start, config->status_buf, lenp[i]);
++		start += lenp[i];
+ 	}
+ 
+ 	return rc;
+@@ -981,7 +982,7 @@
+ 			reinit_completion(&display->esd_te_gate);
+ 		if (!wait_for_completion_timeout(&display->esd_te_gate,
+ 					esd_te_timeout)) {
+-			DSI_ERR("TE check failed\n");
++			DSI_ERR("TE check failed after %d/%d edges\n", i, rechecks);
+ 			rc = -EINVAL;
+ 			break;
+ 		}

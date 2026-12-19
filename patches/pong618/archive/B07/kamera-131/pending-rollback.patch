@@ -1,0 +1,34 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -149,7 +149,6 @@
+             put(MediaStore.MediaColumns.IS_PENDING, 1)
+         }
+         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+-        var published = false
+         try {
+             checkNotNull(resolver.openOutputStream(uri, "w")).use { it.write(jpeg) }
+             var orientation = ExifInterface.ORIENTATION_UNDEFINED
+@@ -195,10 +194,19 @@
+             values.clear()
+             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+             check(resolver.update(uri, values, null, null) == 1)
+-            published = true
+             return uri
+-        } finally {
+-            if (!published) resolver.delete(uri, null, null)
++        } catch (failure: Throwable) {
++            // A provider can publish the image and lose the reply. Let MediaStore
++            // check the pending flag at deletion time, without a separate query.
++            try {
++                val removed = resolver.delete(
++                    uri, "${MediaStore.MediaColumns.IS_PENDING} = ?", arrayOf("1")
++                )
++                check(removed in 0..1) { "Unexpected JPEG cleanup result" }
++            } catch (cleanup: Exception) {
++                if (cleanup !== failure) failure.addSuppressed(cleanup)
++            }
++            throw failure
+         }
+     }
+ 

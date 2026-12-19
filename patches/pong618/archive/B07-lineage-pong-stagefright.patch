@@ -1,0 +1,118 @@
+Subject: [PATCH] B07-lineage-pong-stagefright on ae8bda2e78587e102674a90c4f473c5653c863dd
+
+Local integration of Pong changes originally based on e90c7fbb4ad6b424a48e90f1517c9ae786837ce7.
+Preserve upstream copyright and authorship. Source series and attribution:
+work/B00/lineage-137/overlays/derp17/frameworks_av.patch
+patches/B07-qti-hevc-limited-vui.patch
+SPDX-License-Identifier: Apache-2.0
+---
+diff --git a/media/libstagefright/MPEG4Writer.cpp b/media/libstagefright/MPEG4Writer.cpp
+--- a/media/libstagefright/MPEG4Writer.cpp
++++ b/media/libstagefright/MPEG4Writer.cpp
+@@ -4872,7 +4872,8 @@
+     mOwner->writeInt16(whitePointX);
+     mOwner->writeInt16(whitePointY);
+     mOwner->writeInt32(maxDisplayMasteringLuminance * 10000);
+-    mOwner->writeInt32(minDisplayMasteringLuminance * 10000);
++    // HDRStaticInfo Type 1 already stores the minimum in 0.0001 cd/m^2, as does mdcv.
++    mOwner->writeInt32(minDisplayMasteringLuminance);
+     mOwner->endBox();  // mdcv.
+ 
+     mOwner->beginBox("clli");
+diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
+--- a/media/libstagefright/MediaCodec.cpp
++++ b/media/libstagefright/MediaCodec.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include <C2Buffer.h>
+ 
++#include "include/HevcUtils.h"
+ #include "include/SoftwareRenderer.h"
+ 
+ #include <android_media_codec.h>
+@@ -6650,11 +6651,85 @@
+     }
+ }
+ 
++// An input surface can supply its own dataspace after the QTI encoder
++// was configured. Publish the coded aspects before handing them to the
++// muxer. Only reconcile combinations observed with this component.
++static void reconcileQtiHevcRange(const sp<AMessage> &format, const sp<AMessage> &input,
++                                  bool surface) {
++    int32_t range, standard, transfer;
++    sp<ABuffer> csd;
++    if (!format->findInt32(KEY_COLOR_RANGE, &range)
++            || !format->findInt32(KEY_COLOR_STANDARD, &standard)
++            || !format->findInt32(KEY_COLOR_TRANSFER, &transfer)
++            || transfer != ColorUtils::kColorTransferSMPTE_170M
++            || !format->findBuffer("csd-0", &csd) || !csd || csd->size() > 4096) {
++        return;
++    }
++
++    const bool limited601 = standard == ColorUtils::kColorStandardBT601_625
++            && range == ColorUtils::kColorRangeLimited;
++    if (!limited601) {
++        // For the reverse mismatch require agreement between the configured
++        // surface input and the SPS. Never infer the input from the output.
++        int32_t profile, inRange, inStandard, inTransfer;
++        const bool full601 = standard == ColorUtils::kColorStandardBT601_625
++                && range == ColorUtils::kColorRangeFull;
++        const bool limited709 = standard == ColorUtils::kColorStandardBT709
++                && range == ColorUtils::kColorRangeLimited;
++        if ((!full601 && !limited709) || !surface || !input || input == format
++                || !format->findInt32(KEY_PROFILE, &profile) || profile != HEVCProfileMain
++                || !input->findInt32(KEY_COLOR_RANGE, &inRange)
++                || inRange != ColorUtils::kColorRangeLimited
++                || !input->findInt32(KEY_COLOR_STANDARD, &inStandard)
++                || inStandard != ColorUtils::kColorStandardBT601_625
++                || !input->findInt32(KEY_COLOR_TRANSFER, &inTransfer) || inTransfer != transfer) {
++            return;
++        }
++    }
++
++    // Only the single-layer Annex B configuration seen on this encoder.
++    // Leave missing, ambiguous or different parameter sets alone.
++    const uint8_t *data = csd->data();
++    size_t size = csd->size();
++    HevcParameterSets sets;
++    for (int type : {kHevcNalUnitTypeVps, kHevcNalUnitTypeSps, kHevcNalUnitTypePps}) {
++        const uint8_t *nal;
++        size_t length;
++        if (size < 6 || getNextNALUnit(&data, &size, &nal, &length, true) != OK
++                || length < 3 || nal[0] != (type << 1) || nal[1] != 1
++                || sets.addNalUnit(nal, length) != OK) {
++            return;
++        }
++    }
++    uint32_t luma, chroma, primaries, characteristics, matrix, full;
++    if (size == 0 && sets.findParam32(kBitDepthLumaMinus8, &luma) && luma == 0
++            && sets.findParam32(kBitDepthChromaMinus8, &chroma) && chroma == 0
++            && sets.findParam32(kColourPrimaries, &primaries) && primaries == 5
++            && sets.findParam32(kMatrixCoeffs, &matrix) && matrix == 5
++            && sets.findParam32(kTransferCharacteristics, &characteristics)
++            && (characteristics == 0 || characteristics == 6)
++            && sets.findParam32(kVideoFullRangeFlag, &full)) {
++        if (limited601 && full == 1) {
++            format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeFull);
++        } else if (!limited601 && full == 0 && characteristics == 6) {
++            if (range == ColorUtils::kColorRangeFull) {
++                format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeLimited);
++            } else {
++                format->setInt32(KEY_COLOR_STANDARD, ColorUtils::kColorStandardBT601_625);
++            }
++        }
++    }
++}
++
+ // always called from the looper thread
+ void MediaCodec::handleOutputFormatChangeIfNeeded(const sp<MediaCodecBuffer> &buffer) {
+     sp<AMessage> format = buffer->format();
+     if (mOutputFormat == format) {
+         return;
++    }
++    if ((mFlags & kFlagIsEncoder) && !(mFlags & kFlagIsSecure)
++            && !strcmp(mComponentName.c_str(), "c2.qti.hevc.encoder")) {
++        reconcileQtiHevcRange(format, mInputFormat, mHaveInputSurface);
+     }
+     if (mFlags & kFlagUseBlockModel) {
+         sp<AMessage> diff1 = mOutputFormat->changesFrom(format);

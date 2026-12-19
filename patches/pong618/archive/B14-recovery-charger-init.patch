@@ -1,0 +1,16 @@
+diff --git a/etc/init.rc b/etc/init.rc
+index 0475b38854f9c4dacb6be2e017af73da1c1c22e0..0b98dfe1bd0b8b2fa4e347eadf0deff12fcc4b63 100644
+--- a/etc/init.rc
++++ b/etc/init.rc
+@@ -104,11 +104,6 @@ service console /system/bin/sh
+ on init && property:ro.debuggable=1
+     start console
+ 
+-service charger /system/bin/charger
+-    critical
+-    seclabel u:r:charger:s0
+-    user root
+-
+ service recovery /system/bin/recovery
+     socket recovery stream 422 system system
+     seclabel u:r:recovery:s0

@@ -1,0 +1,107 @@
+--- a/heaps269/heaps/qcom_dt_parser.c
++++ b/heaps269/heaps/qcom_dt_parser.c
+@@ -104,7 +104,7 @@
+ 	return ret;
+ }
+ 
+-static void release_reserved_memory_regions(struct platform_heap *heaps,
++static void release_heap_devices(struct platform_heap *heaps,
+ 					    int idx)
+ {
+ 	struct device *dev;
+@@ -119,6 +119,7 @@
+ 			of_reserved_mem_device_release(dev);
+ 
+ 		of_node_put(mem_node);
++		of_platform_device_destroy(dev, NULL);
+ 	}
+ }
+ 
+@@ -129,7 +130,7 @@
+ 	struct device_node *mem_node;
+ 	struct platform_device *new_dev = NULL;
+ 	const struct device_node *dt_node = pdev->dev.of_node;
+-	int ret;
++	int ret, i;
+ 	int idx = 0;
+ 
+ 	pdata = kzalloc(sizeof(*pdata), GFP_KERNEL);
+@@ -161,26 +162,58 @@
+ 		     strcmp(heap_name, "qcom,user-contig")))
+ 			continue;
+ 
++		/*
++		 * The Pong probe publishes only these CMA heaps. Reject duplicate
++		 * names in this batch before publishing any heap.
++		 */
++		for (i = 0; i < idx; i++) {
++			if (!strcmp(pdata->heaps[i].name, heap_name)) {
++				dev_err(&pdev->dev, "Duplicate DMA heap name %s\n",
++					heap_name);
++				ret = -EINVAL;
++				goto free_heaps;
++			}
++		}
++
+ 		new_dev = of_platform_device_create(node, NULL, &pdev->dev);
+ 		if (!new_dev) {
+ 			pr_err("Failed to create device %s\n", node->name);
+ 			ret = -EINVAL;
+ 			goto free_heaps;
+ 		}
+-		of_dma_configure(&new_dev->dev, node, true);
++		ret = of_dma_configure(&new_dev->dev, node, true);
++		if (ret)
++			goto free_current;
+ 
+ 		pdata->heaps[idx].dev = &new_dev->dev;
+ 
+ 		ret = populate_heap(node, &pdata->heaps[idx]);
+ 		if (ret)
+-			goto free_heaps;
++			goto free_current;
++		if (pdata->heaps[idx].type != HEAP_TYPE_CMA) {
++			dev_err(&new_dev->dev, "Unexpected heap type for %s\n",
++				heap_name);
++			ret = -EINVAL;
++			goto free_current;
++		}
+ 
+ 		mem_node = of_parse_phandle(node, "memory-region", 0);
+ 		if (mem_node) {
+ 			ret = heap_dt_init(mem_node, &pdata->heaps[idx]);
+ 			of_node_put(mem_node);
+ 			if (ret)
+-				goto free_heaps;
++				goto free_current;
++		}
++
++		/*
++		 * Same dependency as __add_cma_heap(), but before publication.
++		 * A successful reserved-memory init need not supply a CMA area.
++		 */
++		if (!new_dev->dev.cma_area) {
++			dev_err(&new_dev->dev, "CMA area unavailable for %s\n",
++				heap_name);
++			ret = -EINVAL;
++			goto free_current_mem;
+ 		}
+ 
+ 		++idx;
+@@ -190,9 +223,15 @@
+ 	pdata->nr = idx;
+ 	return pdata;
+ 
++free_current_mem:
++	/* Undo an assignment, if any, before destroying our child. */
++	of_reserved_mem_device_release(&new_dev->dev);
++free_current:
++	/* No heap has been exported by the caller yet. */
++	of_platform_device_destroy(&new_dev->dev, NULL);
+ free_heaps:
+ 	of_node_put(node);
+-	release_reserved_memory_regions(pdata->heaps, idx);
++	release_heap_devices(pdata->heaps, idx);
+ 	free_pdata(pdata);
+ 	return ERR_PTR(ret);
+ }

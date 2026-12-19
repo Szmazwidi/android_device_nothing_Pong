@@ -1,0 +1,200 @@
+diff --git a/core/jni/android_hardware_camera2_DngCreator.cpp b/core/jni/android_hardware_camera2_DngCreator.cpp
+index 3c62c08fa1931e0ce075e27577bd25f8ae7c5b78..541a0d4c0deca6c2918d335c11202f8535816ac9 100644
+--- a/core/jni/android_hardware_camera2_DngCreator.cpp
++++ b/core/jni/android_hardware_camera2_DngCreator.cpp
+@@ -801,19 +801,22 @@ static int32_t getAppropriateModeTag(int32_t tag, bool maximumResolution) {
+     }
+ }
+ 
+-static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics, uint32_t imageWidth,
++static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics,
++                                         const CameraMetadata& result, uint32_t imageWidth,
+                                          uint32_t imageHeight, const sp<TiffWriter> writer,
+                                          JNIEnv* env) {
+-    // If this isn't an ultra-high resolution sensor, return false;
++    // The capture result can identify maximum mode even without the full UHR capability.
++    const auto pixelMode = result.find(ANDROID_SENSOR_PIXEL_MODE);
++    const bool capturedInMaximumResolution = pixelMode.count == 1 &&
++            pixelMode.data.u8[0] == ANDROID_SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION;
+     camera_metadata_ro_entry capabilitiesEntry =
+             characteristics.find(ANDROID_REQUEST_AVAILABLE_CAPABILITIES);
+     size_t capsCount = capabilitiesEntry.count;
+     const uint8_t* caps = capabilitiesEntry.data.u8;
+-    if (std::find(caps, caps + capsCount,
++    if (!capturedInMaximumResolution && std::find(caps, caps + capsCount,
+                   ANDROID_REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) ==
+         caps + capsCount) {
+-        // not an ultra-high resolution sensor, cannot have a maximum resolution
+-        // mode image.
++        // Neither the result nor the static capability identifies maximum mode.
+         return false;
+     }
+ 
+@@ -878,7 +881,7 @@ static status_t calculateAndSetCrop(JNIEnv* env, const CameraMetadata& character
+ }
+ 
+ static bool validateDngHeader(JNIEnv* env, sp<TiffWriter> writer,
+-        const CameraMetadata& characteristics, jint width, jint height) {
++        const CameraMetadata& characteristics, const CameraMetadata& result, jint width, jint height) {
+     if (width <= 0) {
+         jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException", \
+                         "Image width %d is invalid", width);
+@@ -891,7 +894,7 @@ static bool validateDngHeader(JNIEnv* env, sp<TiffWriter> writer,
+         return false;
+     }
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, static_cast<uint32_t>(width),
++            isMaximumResolutionModeImage(characteristics, result, static_cast<uint32_t>(width),
+                                          static_cast<uint32_t>(height), writer, env);
+ 
+     camera_metadata_ro_entry preCorrectionEntry = characteristics.find(
+@@ -1301,7 +1304,7 @@ static sp<TiffWriter> DngCreator_setup(JNIEnv* env, jobject thiz, uint32_t image
+     uint8_t colorFilter = 0;
+     bool isBayer = true;
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, imageWidth, imageHeight, writer, env);
++            isMaximumResolutionModeImage(characteristics, results, imageWidth, imageHeight, writer, env);
+     {
+         // Check dimensions
+         camera_metadata_entry entry = characteristics.find(
+@@ -2486,7 +2489,8 @@ static void DngCreator_nativeWriteImage(JNIEnv* env, jobject thiz, jobject outSt
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 
+@@ -2597,7 +2601,8 @@ static void DngCreator_nativeWriteInputStream(JNIEnv* env, jobject thiz, jobject
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 
+diff --git a/core/jni/android_media_ImageReader.cpp b/core/jni/android_media_ImageReader.cpp
+index 1a84de9b8c4b0226aeb5b0887980c042810fdf40..493f20c44a055fc88e9554e1b55dfebd2f9d53f6 100644
+--- a/core/jni/android_media_ImageReader.cpp
++++ b/core/jni/android_media_ImageReader.cpp
+@@ -19,6 +19,7 @@
+ #define LOG_TAG "ImageReader_JNI"
+ #define ATRACE_TAG ATRACE_TAG_CAMERA
+ 
++#include <android-base/scopeguard.h>
+ #include <android/hardware_buffer_jni.h>
+ #include <android_runtime/AndroidRuntime.h>
+ #include <android_runtime/android_graphics_GraphicBuffer.h>
+@@ -755,14 +756,14 @@ static jobject ImageReader_getSurface(JNIEnv* env, jobject thiz)
+ }
+ #endif
+ 
+-static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
++static BufferItem* Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         uint64_t ndkReaderUsage) {
+     ALOGV("%s", __FUNCTION__);
+     BufferItem* buffer = Image_getBufferItem(env, thiz);
+     if (buffer == NULL) {
+         jniThrowException(env, "java/lang/IllegalStateException",
+                 "Image is not initialized");
+-        return;
++        return nullptr;
+     }
+ 
+     uint32_t lockUsage;
+@@ -779,7 +780,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         jniThrowExceptionFmt(env, "java/lang/RuntimeException",
+                 "lock buffer failed for format 0x%x",
+                 buffer->mGraphicBuffer->getPixelFormat());
+-        return;
++        return nullptr;
+     }
+ 
+     // Carry over some fields from BufferItem.
+@@ -793,6 +794,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+     ALOGV("%s: Successfully locked the image", __FUNCTION__);
+     // crop, transform, scalingMode, timestamp, and frameNumber should be set by producer,
+     // and we don't set them here.
++    return buffer;
+ }
+ 
+ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+@@ -806,6 +808,12 @@ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+                              "Pixel format: 0x%x is unsupported", buffer->flexFormat);
+         return false;
+     }
++    if (*base == nullptr && *size != 0) {
++        jniThrowExceptionFmt(env, "java/lang/UnsupportedOperationException",
++                             "No CPU mapping for image plane %d (format 0x%x)", idx,
++                             buffer->flexFormat);
++        return false;
++    }
+     return true;
+ }
+ 
+@@ -926,10 +934,14 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+     }
+ 
+     LockedImage lockedImg = LockedImage();
+-    Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
+-    if (env->ExceptionCheck()) {
+-        return NULL;
+-    }
++    BufferItem* buffer = Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
++    if (buffer == nullptr) return nullptr;
++
++    // Java takes ownership of the lock only after nativeCreatePlanes returns its array.
++    auto unlockOnError = android::base::make_scope_guard([buffer] {
++        status_t status = buffer->mGraphicBuffer->unlock();
++        ALOGE_IF(status != OK, "Could not unlock image after plane setup failed: %d", status);
++    });
+     // Create all SurfacePlanes
+     for (int i = 0; i < numPlanes; i++) {
+         if (!Image_getLockedImageInfo(env, &lockedImg, i, halReaderFormat,
+@@ -937,18 +949,23 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+             return NULL;
+         }
+         byteBuffer = env->NewDirectByteBuffer(pData, dataSize);
+-        if ((byteBuffer == NULL) && (env->ExceptionCheck() == false)) {
+-            jniThrowException(env, "java/lang/IllegalStateException",
+-                    "Failed to allocate ByteBuffer");
+-            return NULL;
++        if (byteBuffer == nullptr) {
++            if (!env->ExceptionCheck()) {
++                jniThrowException(env, "java/lang/IllegalStateException",
++                                  "Failed to allocate ByteBuffer");
++            }
++            return nullptr;
+         }
+ 
+         // Finally, create this SurfacePlane.
+         jobject surfacePlane = env->NewObject(gSurfacePlaneClassInfo.clazz,
+                     gSurfacePlaneClassInfo.ctor, thiz, rowStride, pixelStride, byteBuffer);
++        if (surfacePlane == nullptr) return nullptr;
+         env->SetObjectArrayElement(surfacePlanes, i, surfacePlane);
++        if (env->ExceptionCheck()) return nullptr;
+     }
+ 
++    unlockOnError.Disable();
+     return surfacePlanes;
+ }
+ 
+diff --git a/libs/hostgraphics/include/ui/GraphicBuffer.h b/libs/hostgraphics/include/ui/GraphicBuffer.h
+index cda45e4660ca7a7045a3bc571759e323b2b9efb4..fade1772ade82f814075775e695b7a31924a76fe 100644
+--- a/libs/hostgraphics/include/ui/GraphicBuffer.h
++++ b/libs/hostgraphics/include/ui/GraphicBuffer.h
+@@ -71,6 +71,10 @@ public:
+         return OK;
+     }
+ 
++    status_t unlock() {
++        return unlockAsync(nullptr);
++    }
++
+     status_t unlockAsync(int* fenceFd) {
+         return OK;
+     }

@@ -1,0 +1,8 @@
+--- a/sepolicy/vendor/hal_power.te
++++ b/sepolicy/vendor/hal_power.te
+@@ -1 +1,5 @@
+ rw_dir_file(hal_power_default, proc)
++
++# ADPF for the display compositor only. Keep the existing MLS constraints.
++allow hal_power_default self:capability sys_nice;
++allow hal_power_default surfaceflinger:process setsched;

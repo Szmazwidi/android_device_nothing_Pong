@@ -1,0 +1,73 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index 5d3c6fa..2a7821a 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -56,6 +56,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
+ import androidx.cardview.widget.CardView
+ import androidx.constraintlayout.widget.ConstraintLayout
+ import androidx.core.content.ContextCompat
++import androidx.core.util.toRange
+ import androidx.core.view.ViewCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -107,6 +108,7 @@ import org.lineageos.aperture.models.CameraMode
+ import org.lineageos.aperture.models.CameraState
+ import org.lineageos.aperture.models.Event
+ import org.lineageos.aperture.models.FlashMode
++import org.lineageos.aperture.models.FrameRate
+ import org.lineageos.aperture.models.GestureAction
+ import org.lineageos.aperture.models.GridMode
+ import org.lineageos.aperture.models.HardwareKey
+@@ -1561,13 +1563,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     cameraConfiguration.videoQuality
+                 ] ?: error("Video quality not supported by the camera")
+ 
+-                require(
+-                    videoQualityInfo.supportedFrameRates.contains(
+-                        cameraConfiguration.videoFrameRate
+-                    )
+-                ) {
+-                    "Video frame rate not supported with the requested video quality"
+-                }
++                val recorderTarget = FrameRate.recorderTarget(
++                    cameraConfiguration.videoFrameRate, videoQualityInfo.supportedFrameRates
++                ).toRange()
+ 
+                 require(
+                     videoQualityInfo.supportedDynamicRanges.contains(
+@@ -1585,6 +1583,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 viewModel.cameraController.videoCaptureDynamicRange =
+                     cameraConfiguration.videoDynamicRange.dynamicRange
+ 
++                // The AE override below runs after binding, too late for recorder negotiation.
++                if (viewModel.cameraController.videoCaptureTargetFrameRate != recorderTarget) {
++                    viewModel.cameraController.videoCaptureTargetFrameRate = recorderTarget
++                }
++
+                 // Set video mirror mode
+                 viewModel.cameraController.videoCaptureMirrorMode =
+                     when (cameraConfiguration.videoMirrorMode) {
+diff --git a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+index 898aa9a..bf40c42 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+@@ -14,6 +14,19 @@ enum class FrameRate(val value: Int) {
+     val range = value..value
+ 
+     companion object {
++        /** Target for the regular CameraX recorder. 0..0 clears a previous target. */
++        fun recorderTarget(selected: FrameRate?, supported: Set<FrameRate>): IntRange {
++            require(selected == null || selected in supported) {
++                "Video frame rate not supported with the requested video quality"
++            }
++
++            return when (selected) {
++                FPS_24, FPS_30, FPS_60 -> selected.range
++                // High-speed capture needs a separate session. Keep the existing AE override.
++                FPS_120, null -> 0..0
++            }
++        }
++
+         fun fromValue(value: Int) = entries.firstOrNull { it.value == value }
+         fun fromRange(range: ClosedRange<Int>) = if (range.start == range.endInclusive) {
+             fromValue(range.endInclusive)

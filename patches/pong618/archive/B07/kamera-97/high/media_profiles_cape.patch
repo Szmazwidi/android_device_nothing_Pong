@@ -1,0 +1,50 @@
+--- a/proprietary/vendor/etc/media_profiles_cape.xml
++++ b/proprietary/vendor/etc/media_profiles_cape.xml
+@@ -384,32 +384,47 @@
+             channels="2" />
+     </EncoderProfile>
+ 
+     <EncoderProfile quality="timelapse8kuhd" fileFormat="mp4" duration="30">
+       <Video codec="h264"
+             bitRate="105000000"
+             width="7680"
+             height="4320"
+             frameRate="30" />
+ 
+       <Audio codec="aac"
+             bitRate="156000"
+             sampleRate="48000"
+             channels="2" />
+     </EncoderProfile>
+ 
++    <EncoderProfile quality="highspeed2160p" fileFormat="mp4" duration="30">
++      <Video codec="hevc" bitRate="42000000" width="3840" height="2160" frameRate="120" />
++      <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
++    </EncoderProfile>
++
++    <EncoderProfile quality="highspeedhigh" fileFormat="mp4" duration="30">
++      <Video codec="hevc" bitRate="42000000" width="3840" height="2160" frameRate="120" />
++      <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
++    </EncoderProfile>
++
++    <EncoderProfile quality="highspeedlow" fileFormat="mp4" duration="30">
++      <Video codec="hevc" bitRate="42000000" width="3840" height="2160" frameRate="120" />
++      <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
++    </EncoderProfile>
++
+         <ImageEncoding quality="95" />
+         <ImageEncoding quality="80" />
+         <ImageEncoding quality="70" />
+         <ImageDecoding memCap="20000000" />
+ 
+     </CamcorderProfiles>
+     <!-- Front Camera -->
+     <CamcorderProfiles cameraId="1">
+ 
+     <EncoderProfile quality="low" fileFormat="3gp" duration="30">
+       <Video codec="h264"
+              bitRate="192000"
+              width="176"
+              height="144"
+              frameRate="30" />
+ 

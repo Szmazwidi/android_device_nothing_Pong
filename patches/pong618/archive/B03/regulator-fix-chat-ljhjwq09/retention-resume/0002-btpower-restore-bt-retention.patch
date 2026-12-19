@@ -1,0 +1,52 @@
+--- a/pwr/btpower.c
++++ b/pwr/btpower.c
+@@ -2367,11 +2367,49 @@
+ 	return power_disable((client == POWER_OFF_BT) ? BLUETOOTH : UWB);
+ }
+ 
++static int pong_bt_restore_retention(void)
++{
++    struct vreg_data *vreg;
++    int i, ret = 0, rc;
++
++    for (i = 0; i < pwr_data->bt_num_vregs; i++) {
++        vreg = &pwr_data->bt_vregs[i];
++        if (!vreg->reg)
++            continue;
++
++        rc = vreg_disable_retention(vreg);
++        if (rc < 0 && !ret)
++            ret = rc;
++    }
++
++    return ret;
++}
++
+ int btpower_on(enum plt_pwr_state client)
+ {
+ 	int ret = 0;
+ 	int current_ssr_state = get_sub_state();
+ 	int retention_mode_state = btpower_get_retenion_mode_state();
++
++    /*
++     * Single BT client without platform regulators:
++     * restore BT regulator votes before reporting resume.
++     */
++    if (client == POWER_ON_BT &&
++        get_pwr_state() == BT_ON &&
++        retention_mode_state == BT_IN_RETENTION &&
++        !pwr_data->platform_num_vregs) {
++        if (current_ssr_state != SUB_STATE_IDLE)
++            return -1;
++
++        ret = pong_bt_restore_retention();
++        if (ret < 0)
++            return ret;
++
++        btpower_set_retenion_mode_state(RETENTION_IDLE);
++        return (int)get_pwr_state();
++    }
++
+ 
+ 	if (retention_mode_state == UWB_IN_RETENTION ||
+ 	    retention_mode_state == BT_IN_RETENTION) {

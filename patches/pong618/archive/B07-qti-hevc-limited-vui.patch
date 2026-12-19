@@ -1,0 +1,90 @@
+Subject: [PATCH] stagefright: keep limited SDR HEVC metadata consistent on Pong
+
+In surface mode QTI HEVC Main produces BT.601 limited SPS values even
+when a buffer arrives with JFIF or BT.709 dataspace. Fix only these
+single-axis disagreements when the configured input confirms the SPS.
+Preserve the previous full-range camera handling. Do not recode pixels,
+rewrite parameter sets, change ColorUtils or modify the input format.
+
+Local follow-up to B07-qti-hevc-output-range.patch on frameworks/av
+e90c7fbb4ad6b424a48e90f1517c9ae786837ce7. AOSP attribution retained.
+SPDX-License-Identifier: Apache-2.0
+---
+diff --git a/media/libstagefright/MediaCodec.cpp b/media/libstagefright/MediaCodec.cpp
+--- a/media/libstagefright/MediaCodec.cpp
++++ b/media/libstagefright/MediaCodec.cpp
+@@ -6651,19 +6651,40 @@
+     }
+ }
+ 
+-// QTI can report the range of its input surface even after encoding a
+-// full-range BT.601 picture. Match the HEVC extractor's VUI precedence
+-// before publishing the format to the client (and therefore the muxer).
+-static void reconcileQtiHevcRange(const sp<AMessage> &format) {
++// An input surface can supply its own dataspace after the QTI encoder
++// was configured. Publish the coded aspects before handing them to the
++// muxer. Only reconcile combinations observed with this component.
++static void reconcileQtiHevcRange(const sp<AMessage> &format, const sp<AMessage> &input,
++                                  bool surface) {
+     int32_t range, standard, transfer;
+     sp<ABuffer> csd;
+-    if (!format->findInt32(KEY_COLOR_RANGE, &range) || range != ColorUtils::kColorRangeLimited
++    if (!format->findInt32(KEY_COLOR_RANGE, &range)
+             || !format->findInt32(KEY_COLOR_STANDARD, &standard)
+-            || standard != ColorUtils::kColorStandardBT601_625
+             || !format->findInt32(KEY_COLOR_TRANSFER, &transfer)
+             || transfer != ColorUtils::kColorTransferSMPTE_170M
+             || !format->findBuffer("csd-0", &csd) || !csd || csd->size() > 4096) {
+         return;
++    }
++
++    const bool limited601 = standard == ColorUtils::kColorStandardBT601_625
++            && range == ColorUtils::kColorRangeLimited;
++    if (!limited601) {
++        // For the reverse mismatch require agreement between the configured
++        // surface input and the SPS. Never infer the input from the output.
++        int32_t profile, inRange, inStandard, inTransfer;
++        const bool full601 = standard == ColorUtils::kColorStandardBT601_625
++                && range == ColorUtils::kColorRangeFull;
++        const bool limited709 = standard == ColorUtils::kColorStandardBT709
++                && range == ColorUtils::kColorRangeLimited;
++        if ((!full601 && !limited709) || !surface || !input || input == format
++                || !format->findInt32(KEY_PROFILE, &profile) || profile != HEVCProfileMain
++                || !input->findInt32(KEY_COLOR_RANGE, &inRange)
++                || inRange != ColorUtils::kColorRangeLimited
++                || !input->findInt32(KEY_COLOR_STANDARD, &inStandard)
++                || inStandard != ColorUtils::kColorStandardBT601_625
++                || !input->findInt32(KEY_COLOR_TRANSFER, &inTransfer) || inTransfer != transfer) {
++            return;
++        }
+     }
+ 
+     // Only the single-layer Annex B configuration seen on this encoder.
+@@ -6687,8 +6708,16 @@
+             && sets.findParam32(kMatrixCoeffs, &matrix) && matrix == 5
+             && sets.findParam32(kTransferCharacteristics, &characteristics)
+             && (characteristics == 0 || characteristics == 6)
+-            && sets.findParam32(kVideoFullRangeFlag, &full) && full == 1) {
+-        format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeFull);
++            && sets.findParam32(kVideoFullRangeFlag, &full)) {
++        if (limited601 && full == 1) {
++            format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeFull);
++        } else if (!limited601 && full == 0 && characteristics == 6) {
++            if (range == ColorUtils::kColorRangeFull) {
++                format->setInt32(KEY_COLOR_RANGE, ColorUtils::kColorRangeLimited);
++            } else {
++                format->setInt32(KEY_COLOR_STANDARD, ColorUtils::kColorStandardBT601_625);
++            }
++        }
+     }
+ }
+ 
+@@ -6700,7 +6729,7 @@
+     }
+     if ((mFlags & kFlagIsEncoder) && !(mFlags & kFlagIsSecure)
+             && !strcmp(mComponentName.c_str(), "c2.qti.hevc.encoder")) {
+-        reconcileQtiHevcRange(format);
++        reconcileQtiHevcRange(format, mInputFormat, mHaveInputSurface);
+     }
+     if (mFlags & kFlagUseBlockModel) {
+         sp<AMessage> diff1 = mOutputFormat->changesFrom(format);

@@ -1,0 +1,162 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -25452,6 +25452,67 @@
+ }
+ 
+ cc_prebuilt_library_shared {
++    name: "vendor.noth.hardware.camera-V1-ndk_platform",
++    owner: "nothing",
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/lib64/vendor.noth.hardware.camera-V1-ndk_platform.so",
++            ],
++            shared_libs: [
++                "libbinder_ndk",
++                "libc++",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    prefer: true,
++    soc_specific: true,
++}
++
++cc_prebuilt_library_shared {
++    name: "vendor.noth.hardware.camera-service-impl",
++    owner: "nothing",
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/lib64/vendor.noth.hardware.camera-service-impl.so",
++            ],
++            shared_libs: [
++                "libc++",
++                "libcutils",
++                "liblog",
++                "libsync",
++                "libcamera_metadata",
++                "libutils",
++                "libui",
++                "libbase",
++                "libhidlbase",
++                "libbinder_ndk",
++                "libntcamcore",
++                "libntcamcommonutils",
++                "vendor.noth.hardware.camera-V1-ndk_platform",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    prefer: true,
++    soc_specific: true,
++}
++
++cc_prebuilt_library_shared {
+     name: "vendor.qti.camera.postproc@1.0-pong-oem",
+     owner: "nothing",
+     strip: {
+@@ -32592,6 +32653,15 @@
+ }
+ 
+ prebuilt_etc_xml {
++    name: "vendor.noth.hardware.camera-service.xml",
++    owner: "nothing",
++    src: "proprietary/vendor/etc/vintf/manifest/vendor.noth.hardware.camera-service.xml",
++    filename_from_src: true,
++    sub_dir: "vintf/manifest",
++    soc_specific: true,
++}
++
++prebuilt_etc_xml {
+     name: "vendor.qti.diag.hal.service.xml",
+     owner: "nothing",
+     src: "proprietary/vendor/etc/vintf/manifest/vendor.qti.diag.hal.service.xml",
+@@ -33397,6 +33467,40 @@
+                 "vendor.display.postproc@1.0",
+                 "libsdm-disp-vndapis",
+                 "libc++",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    strip: {
++        none: true,
++    },
++    prefer: true,
++    relative_install_path: "hw",
++    soc_specific: true,
++}
++
++cc_prebuilt_binary {
++    name: "vendor.noth.hardware.camera-service",
++    owner: "nothing",
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/bin/hw/vendor.noth.hardware.camera-service",
++            ],
++            shared_libs: [
++                "libc++",
++                "libcutils",
++                "liblog",
++                "libsync",
++                "libui",
++                "libbase",
++                "libhidlbase",
++                "libbinder_ndk",
++                "vendor.noth.hardware.camera-service-impl",
++                "vendor.noth.hardware.camera-V1-ndk_platform",
+                 "libc",
+                 "libm",
+                 "libdl",
+--- a/Pong-vendor.mk
++++ b/Pong-vendor.mk
+@@ -363,6 +363,7 @@
+     vendor/nothing/Pong/proprietary/vendor/etc/init/trusteduilistener.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/trusteduilistener.rc \
+     vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.display.color@1.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.display.color@1.0-service.rc \
+     vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.dpmd.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.dpmd.rc \
++    vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.noth.hardware.camera-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.noth.hardware.camera-service.rc \
+     vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.qti.adsprpc-guestos-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.adsprpc-guestos-service.rc \
+     vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.qti.camera.provider@2.7-service_64.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.camera.provider@2.7-service_64.rc \
+     vendor/nothing/Pong/proprietary/vendor/etc/init/vendor.qti.cdsprpc-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.qti.cdsprpc-service.rc \
+@@ -1495,6 +1496,8 @@
+     vendor.libdpmframework \
+     vendor.libdpmtcm \
+     vendor.libmwqemiptablemgr \
++    vendor.noth.hardware.camera-V1-ndk_platform \
++    vendor.noth.hardware.camera-service-impl \
+     vendor.qti.camera.postproc@1.0-pong-oem \
+     vendor.qti.data.factory@2.0 \
+     vendor.qti.data.factory@2.1 \
+@@ -1820,6 +1823,7 @@
+     dataconnection-saidl.xml \
+     manifest_android.hardware.drm@1.4-service.widevine.xml \
+     qtiradio-saidl.xml \
++    vendor.noth.hardware.camera-service.xml \
+     vendor.qti.diag.hal.service.xml \
+     vendor.qti.gnss-service.xml \
+     vendor.qti.hardware.limits-service.xml \
+@@ -1850,6 +1854,7 @@
+     qconfigservice \
+     qcrilNrd \
+     vendor.display.color@1.0-service \
++    vendor.noth.hardware.camera-service \
+     vendor.qti.camera.provider@2.7-service_64 \
+     vendor.qti.esepowermanager@1.1-service \
+     vendor.qti.hardware.alarm@1.0-service \

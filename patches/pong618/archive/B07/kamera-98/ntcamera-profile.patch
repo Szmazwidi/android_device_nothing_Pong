@@ -1,0 +1,8 @@
+--- a/vendor/etc/init/vendor.noth.hardware.camera-service.rc
++++ b/vendor/etc/init/vendor.noth.hardware.camera-service.rc
+@@ -4,4 +4,4 @@
+     user cameraserver
+     group audio camera input drmrpc
+     ioprio rt 4
+-    task_profiles NtCamAlgoCapacity
++    task_profiles CameraServiceCapacity

@@ -1,0 +1,19 @@
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -2861,8 +2861,13 @@
+             }
+         }
+ 
+-        dprintf(fd, "== Camera HAL device %s (v%d.%d) dumpState: ==\n", device->mName.c_str(),
+-                device->mVersion.get_major(), device->mVersion.get_minor());
++        // A dump client can disconnect while we print the static metadata.
++        // Do not hand an already broken pipe to a provider that may take SIGPIPE.
++        if (dprintf(fd, "== Camera HAL device %s (v%d.%d) dumpState: ==\n",
++                    device->mName.c_str(), device->mVersion.get_major(),
++                    device->mVersion.get_minor()) < 0) {
++            return -EIO;
++        }
+         res = device->dumpState(fd);
+         if (res != OK) {
+             dprintf(fd, "   <Error dumping device %s state: %s (%d)>\n",

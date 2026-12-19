@@ -1,0 +1,91 @@
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -36,6 +36,7 @@
+ #include <linux/refcount.h>
+ #include <trace/events/rproc_qcom.h>
+ #include <linux/interconnect.h>
++#include <linux/uuid.h>
+ 
+ #include "qcom_common.h"
+ #include "qcom_pil_info.h"
+@@ -84,6 +85,7 @@
+ 	int region_assign_vmid;
+ 	bool dma_phys_below_32b;
+ 	bool check_status;
++	bool trace_pas_epoch;
+ };
+ 
+ struct qcom_adsp {
+@@ -164,7 +166,23 @@
+ 	bool check_status;
+ 	bool rproc_ddr_set_icc_low_svs;
+ 	unsigned int rproc_ddr_lowsvs_icc_bw;
+-};
++
++	bool trace_pas_epoch;
++	bool pas_epoch_valid;
++	uuid_t pas_epoch;
++};
++
++/* Diagnostic correlation only. These events do not transfer DMA ownership. */
++static void adsp_trace_pas_epoch(struct qcom_adsp *adsp, const char *event)
++{
++	char epoch[UUID_STRING_LEN + 1];
++
++	if (!trace_rproc_qcom_event_enabled())
++		return;
++
++	snprintf(epoch, sizeof(epoch), "%pUb", &adsp->pas_epoch);
++	trace_rproc_qcom_event(dev_name(adsp->dev), event, epoch);
++}
+ 
+ static ssize_t txn_id_show(struct device *dev, struct device_attribute *attr, char *buf)
+ {
+@@ -561,6 +579,7 @@
+ 	bool auth_reset_ret = false;
+ 	int ret, err;
+ 
++	adsp->pas_epoch_valid = false;
+ 	trace_rproc_qcom_event(dev_name(adsp->dev), "adsp_start", "enter");
+ 
+ 	if (adsp->check_status)
+@@ -659,6 +678,11 @@
+ 
+ 	pong416_scm_pas_metadata_release(&adsp->pas_metadata, dev);
+ 
++	if (adsp->trace_pas_epoch && !ret) {
++		uuid_gen(&adsp->pas_epoch);
++		adsp->pas_epoch_valid = true;
++		adsp_trace_pas_epoch(adsp, "pas_started");
++	}
+ 	adsp->q6v5.seq++;
+ 	goto exit_start;
+ 
+@@ -1086,6 +1110,11 @@
+ 			panic("Panicking, remoteproc %s dtb failed to shutdown.\n", rproc->name);
+ 	}
+ 
++	if (adsp->pas_epoch_valid) {
++		adsp_trace_pas_epoch(adsp, "pas_stopped");
++		adsp->pas_epoch_valid = false;
++	}
++
+ 	qcom_q6v5_pas_set_bw(&adsp->q6v5, 0, 0);
+ 	handover = qcom_q6v5_unprepare(&adsp->q6v5);
+ 	if (handover)
+@@ -1435,6 +1464,7 @@
+ 
+ 	adsp = rproc->priv;
+ 	adsp->dev = &pdev->dev;
++	adsp->trace_pas_epoch = desc->trace_pas_epoch;
+ 	adsp->rproc = rproc;
+ 	adsp->minidump_id = desc->minidump_id;
+ 	adsp->pas_id = desc->pas_id;
+@@ -2513,6 +2543,7 @@
+ };
+ 
+ static const struct adsp_data waipio_cdsp_resource = {
++	.trace_pas_epoch = true,
+ 	.crash_reason_smem = 601,
+ 	.firmware_name = "cdsp.mdt",
+ 	.pas_id = 18,

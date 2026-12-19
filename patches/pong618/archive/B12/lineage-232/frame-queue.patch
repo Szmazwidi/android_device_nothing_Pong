@@ -1,0 +1,216 @@
+diff --git a/core/java/android/view/ViewRootImpl.java b/core/java/android/view/ViewRootImpl.java
+--- a/core/java/android/view/ViewRootImpl.java
++++ b/core/java/android/view/ViewRootImpl.java
+@@ -5341,6 +5341,7 @@
+             }
+         }
+ 
++        if (!hasWindowFocus && mFrameQueueRecovery != null) mFrameQueueRecovery.reset();
+         mAttachInfo.mHasWindowFocus = hasWindowFocus;
+ 
+         if (!fakeFocus) {
+@@ -11214,6 +11215,7 @@
+     @UnsupportedAppUsage
+     QueuedInputEvent enqueueInputEvent(InputEvent event,
+             InputEventReceiver receiver, int flags, boolean processImmediately) {
++        if (mFrameQueueRecovery != null) mLastQueueInputTime = System.nanoTime();
+         QueuedInputEvent q = obtainQueuedInputEvent(event, receiver, flags);
+ 
+         if (event instanceof MotionEvent) {
+@@ -11442,9 +11444,61 @@
+         return consumedBatches;
+     }
+ 
++    // Only the active application's own traversal can move. Do not defer input,
++    // a layout pass, a sync participant, or another window on the same looper.
++    private FrameQueueRecovery mFrameQueueRecovery;
++    private int mQueueSurfaceSequence;
++    private long mLastQueueInputTime;
++
++    private boolean deferQueuedTraversal(Choreographer.FrameData data) {
++        if (!"Pong".equals(Build.DEVICE) || !Flags.bufferStuffingMultiRecovery()
++                || !Flags.bufferStuffingRecoveryThreshold()
++                || !com.android.window.flags.Flags.sdkDesiredPresentTime()
++                || !Process.isApplicationUid(Process.myUid())) {
++            return false;
++        }
++        if (!mTraversalScheduled || !mAdded || mRemoved || mStopped || mFirst
++                || (mWindowAttributes.type != TYPE_BASE_APPLICATION
++                    && mWindowAttributes.type != WindowManager.LayoutParams.TYPE_APPLICATION)
++                || !mAppVisible || !mAttachInfo.mHasWindowFocus
++                || mViewVisibility != View.VISIBLE || !mLastTraversalWasVisible
++                || mAttachInfo.mDisplayState != Display.STATE_ON || mIsAmbientMode
++                || mDisplay.getDisplayId() != Display.DEFAULT_DISPLAY
++                || !isHardwareEnabled() || mSurfaceHolder != null || !mSurface.isValid()
++                || !mSurfaceControl.isValid() || mLayoutRequested || mReportNextDraw
++                || mActiveSurfaceSyncGroup != null || isInWMSRequestedSync() || mSyncBuffer
++                || mSyncSeqId > mLastSyncSeqId || mHasPendingTransactions
++                || mWasLastDrawCanceled || mForceNextWindowRelayout || mWindowAttributesChanged
++                || mDragResizing || mPendingDragResizing || mIsInTraversal
++                || (mPendingTransitions != null && !mPendingTransitions.isEmpty())) {
++            if (mFrameQueueRecovery != null) mFrameQueueRecovery.reset();
++            return false;
++        }
++        if (mFrameQueueRecovery == null) mFrameQueueRecovery = new FrameQueueRecovery();
++        if (mQueueSurfaceSequence != mSurfaceSequenceId) {
++            mQueueSurfaceSequence = mSurfaceSequenceId;
++            mFrameQueueRecovery.reset();
++        }
++        final long interval = mChoreographer.getFrameIntervalNanos();
++        final boolean input = mPendingInputEventCount != 0 || mProcessInputEventsScheduled
++                || mConsumeBatchedInputScheduled || mConsumeBatchedInputImmediatelyScheduled
++                || mUnbufferedInputDispatch
++                || System.nanoTime() - mLastQueueInputTime < 2 * interval;
++        final Choreographer.FrameTimeline frame = data.getPreferredFrameTimeline();
++        return mFrameQueueRecovery.defer(this, mHandler, frame.getVsyncId(),
++                frame.getExpectedPresentationTimeNanos(), interval, input, true);
++    }
++
+     final class TraversalCallback implements Choreographer.VsyncCallback {
+         @Override
+         public void onVsync(Choreographer.FrameData frameData) {
++            if (deferQueuedTraversal(frameData)) {
++                // Leave mTraversalScheduled and its existing sync barrier intact.
++                // unscheduleTraversals can still cancel this exact callback.
++                mChoreographer.postVsyncCallback(
++                        Choreographer.CALLBACK_TRAVERSAL, mTraversalCallback);
++                return;
++            }
+             doTraversal(frameData.getFrameTimeNanos());
+         }
+     }
+diff --git a/core/java/android/view/FrameQueueRecovery.java b/core/java/android/view/FrameQueueRecovery.java
+new file mode 100644
+--- /dev/null
++++ b/core/java/android/view/FrameQueueRecovery.java
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: Apache-2.0
++// Pong, Szmazwidi and Codex.
++package android.view;
++
++import android.hardware.SyncFence;
++import android.os.Handler;
++
++/** UI thread only. A single focused, continuously redrawing surface owns this state. */
++final class FrameQueueRecovery {
++    private static final long COOLDOWN_NS = 500_000_000L;
++    private static final long WINDOW_NS = 5_000_000_000L;
++    private final long[] mLastCorrections = new long[4];
++    private int mNext;
++    private long mAfter;
++    private int mGeneration;
++    private long mPeriod;
++    private long mLastId;
++    private long mLastTarget;
++    private long mLastPresent;
++    private long mLastExpected;
++    private long mLastSample;
++    private int mCountdown;
++    private int mCount;
++    private int mDepth;
++
++    void reset() {
++        // Keep the rate limit across refresh switches, idle and focus changes.
++        mGeneration++;
++        mLastId = mLastTarget = mLastSample = 0;
++        mLastPresent = mLastExpected = 0;
++        mCountdown = 7;
++        mDepth = mCount = 0;
++    }
++
++    private void sample(int generation, long id, long target, long present, long now) {
++        if (generation != mGeneration || id <= mLastSample || id > mLastId) return;
++        mLastSample = id;
++        final long lag = present - target;
++        if (present <= 0 || present > now || now - present > 2 * mPeriod
++                || target <= mLastExpected || target < mAfter
++                || lag < mPeriod * 5 / 6 || lag > mPeriod * 7 / 6) {
++            mDepth = mCount = 0;
++            mCountdown = 18;
++            return;
++        }
++        final int depth = 1;
++        if (Math.abs(lag - depth * mPeriod) > mPeriod / 6) {
++            mDepth = mCount = 0;
++            return;
++        }
++        final long elapsed = target - mLastExpected;
++        if (depth != mDepth || elapsed < 4 * mPeriod || elapsed > 12 * mPeriod
++                || Math.abs(present - mLastPresent - elapsed) > mPeriod / 5) {
++            mCount = 0;
++        }
++        mDepth = depth;
++        mLastExpected = target;
++        mLastPresent = present;
++        mCount++;
++    }
++
++    // Never block a Binder, render or main thread. The completion callback can be
++    // earlier than scanout. Check the owned duplicate once, one display period later.
++    private void observe(AttachedSurfaceControl root, Handler handler, long id, long target) {
++        final int generation = mGeneration;
++        final long delayMs = (mPeriod + 999_999) / 1_000_000;
++        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
++            t.addTransactionCompletedListener(Runnable::run, stats -> {
++                final SyncFence fence = stats.getPresentFence();
++                if (!handler.postDelayed(() -> {
++                    try (fence) {
++                        sample(generation, id, target, fence.getSignalTime(), System.nanoTime());
++                    }
++                }, delayMs)) {
++                    fence.close();
++                }
++            });
++            if (!root.applyTransactionOnDraw(t)) reset();
++        }
++    }
++
++    boolean defer(AttachedSurfaceControl root, Handler handler, long id, long target,
++            long interval, boolean input, boolean enabled) {
++        final long period;
++        if (Math.abs(interval - 16_666_667L) < 160_000L) {
++            period = 16_666_667L;
++        } else if (Math.abs(interval - 8_333_333L) < 80_000L) {
++            period = 8_333_333L;
++        } else {
++            reset();
++            return false;
++        }
++        if (id <= 0 || target <= 0 || root == null) {
++            reset();
++            return false;
++        }
++        if (mPeriod != period || id <= mLastId
++                || Math.abs(target - mLastTarget - period) > period / 6) {
++            reset();
++        }
++        mPeriod = period;
++        mLastId = id;
++        mLastTarget = target;
++        final long now = System.nanoTime();
++        if (now < mAfter || target < now || target - now > 4 * period) {
++            mCount = 0;
++            return false;
++        }
++        if (mCount >= 3) {
++            boolean recover = enabled && !input && now >= mLastPresent
++                    && now - mLastPresent < 3 * period
++                    && target - mLastExpected <= 10 * period
++                    && (mLastCorrections[mNext] == 0
++                            || now - mLastCorrections[mNext] >= WINDOW_NS);
++            mCount = 0;
++            if (recover) {
++                mLastCorrections[mNext] = now;
++                mNext = (mNext + 1) % mLastCorrections.length;
++                mAfter = now + COOLDOWN_NS;
++                reset();
++                return true;
++            }
++        }
++        if (--mCountdown <= 0) {
++            mCountdown = 7;
++            observe(root, handler, id, target);
++        }
++        return false;
++    }
++}

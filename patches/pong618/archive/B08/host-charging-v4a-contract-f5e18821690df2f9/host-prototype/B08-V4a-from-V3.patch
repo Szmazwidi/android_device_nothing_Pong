@@ -1,0 +1,75 @@
+--- a/charging/charging-control.cpp
++++ b/charging/charging-control.cpp
+@@ -188,12 +188,33 @@
+         return;
+     }
+     invalidSample = false;
+-    if (request->target == request->previous) return;
++    if (request->target == request->previous) {
++        retry.reset();
++        return;
++    }
++    // V4a host-only: pace identical numerical increases, never delay a
++    // numerical reduction or a changed sample. No new FCC policy or units.
++    const bool increasing = request->target > request->previous;
++    const int input = static_cast<int>(request->input);
++    const bool same = increasing && retry && retry->epoch == epoch &&
++                      retry->input == input && retry->previous == request->previous &&
++                      retry->target == request->target;
++    if (!same) retry.reset();
++    if (same && std::chrono::steady_clock::now() < retry->notBefore) return;
++    const auto recordAttempt = [&] {
++        if (!increasing) return;
++        const unsigned attempts = same && retry->attempts < 4 ? retry->attempts + 1 :
++                                  (same ? 4 : 1);
++        retry = RetryState{epoch, input, request->previous, request->target, attempts,
++                           std::chrono::steady_clock::now() +
++                               std::chrono::seconds(1u << (attempts - 1))};
++    };
+     const string value = std::to_string(request->target);
+     const size_t length = value.size() + 1;  // Preserve the V2 wire format.
+     const int fd = TEMP_FAILURE_RETRY(open(BATTERY_SCENARIO_FCC, O_WRONLY | O_CLOEXEC));
+     if (fd < 0) {
+         ALOGE("scenario_fcc open failed: %d", errno);
++        recordAttempt();
+         return;
+     }
+     // A blocked open is still preparation. Recheck the policy and epoch
+@@ -207,6 +228,7 @@
+         const ssize_t written = write(fd, value.c_str(), length);
+         const int rc = written < 0 ? -errno : (static_cast<size_t>(written) == length ? 0 : -EIO);
+         if (rc) ALOGE("scenario_fcc write failed: %d", rc);
++        recordAttempt();
+         if (!current(epoch)) ALOGD("FCC reserved request finished after state change");
+     }
+     close(fd);
+--- a/charging/charging-control.h
++++ b/charging/charging-control.h
+@@ -3,7 +3,9 @@
+ #include <aidl/android/hardware/health/IHealth.h>
+ #include <aidl/android/hardware/health/IHealthInfoCallback.h>
+ #include <aidl/android/hardware/health/BnHealthInfoCallback.h>
++#include <chrono>
+ #include <condition_variable>
++#include <optional>
+ #include <cstdint>
+ #include <memory>
+ #include <mutex>
+@@ -27,6 +29,17 @@
+     void updateLimit(uint64_t epoch);
+     bool current(uint64_t epoch);
+ 
++    // Worker-only pacing state. A matching readback is not proof of PMIC enforcement.
++    struct RetryState {
++        uint64_t epoch;
++        int input;
++        int previous;
++        int target;
++        unsigned attempts;
++        std::chrono::steady_clock::time_point notBefore;
++    };
++    std::optional<RetryState> retry;
++
+     std::mutex stateMutex;
+     std::condition_variable stateChanged;
+     std::thread worker;

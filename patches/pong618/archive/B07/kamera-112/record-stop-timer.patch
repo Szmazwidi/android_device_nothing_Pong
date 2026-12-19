@@ -1,0 +1,63 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -782,6 +782,13 @@
+     }
+ 
+     override fun onPause() {
++        // The countdown uses a Handler and can otherwise fire after we leave the camera.
++        if (countDownView.cancelCountDown() &&
++            viewModel.cameraState.compareAndSet(CameraState.COUNTDOWN, CameraState.IDLE) &&
++            viewModel.cameraMode.value == CameraMode.VIDEO
++        ) {
++            startShutterAnimation(ShutterAnimation.VideoEnd)
++        }
+         maximumJob?.cancel()
+         viewModel.cancelZoom()
+         viewModel.interruptVideo()
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -161,7 +161,15 @@
+ 
+     fun interruptVideo() {
+         startGeneration++
+-        if (highSpeed.value != null) videoRecording.value?.stop()
++        if (highSpeed.value != null) stopVideo()
++    }
++
++    private fun stopVideo() {
++        // stop() closes the handle immediately. Finalize arrives later on the main
++        // executor. Reject stale controls in between, keeping the camera busy.
++        val recording = videoRecording.value ?: return
++        videoRecording.value = null
++        recording.stop()
+     }
+ 
+     /**
+@@ -1199,7 +1207,7 @@
+     fun captureVideo() {
+         if (cameraState.value != CameraState.IDLE) {
+             // The high-speed Recorder is not owned by CameraController.
+-            videoRecording.value?.stop()
++            stopVideo()
+             return
+         }
+ 
+@@ -1305,12 +1313,11 @@
+     }
+ 
+     fun onVideoRecordingStateButtonPress() {
++        val recording = videoRecording.value ?: return
+         when (cameraState.value) {
+-            CameraState.RECORDING_VIDEO -> videoRecording.value?.pause()
+-            CameraState.RECORDING_VIDEO_PAUSED -> videoRecording.value?.resume()
+-            else -> error(
+-                "videoRecordingStateButton clicked while in invalid state: ${cameraState.value}"
+-            )
++            CameraState.RECORDING_VIDEO -> recording.pause()
++            CameraState.RECORDING_VIDEO_PAUSED -> recording.resume()
++            else -> return
+         }
+     }
+ 

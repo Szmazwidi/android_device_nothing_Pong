@@ -1,0 +1,30 @@
+Subject: [PATCH] driver core: do not advertise a probe after supplier deferral
+
+really_probe() returns immediately on -EPROBE_DEFER from the supplier
+check. Unlike failures during probe, this path never calls
+device_links_no_driver(). Advertising DL_DEV_PROBING here makes a
+managed link added while its supplier is probing look like a resource
+acquired by a probing consumer. A retry before supplier bind can then
+hit the warning in device_links_missing_supplier().
+
+Leave the consumer state alone when rejecting the probe, as the earlier
+fwnode deferral path already does. Preserve best-effort -EAGAIN, where
+really_probe() proceeds, and keep the warning and all checks intact.
+
+Local Pong change. Base c5098c7ca4d9d27b672586c244e48c56a98a1b5d
+License GPL-2.0-only
+---
+diff --git a/drivers/base/core.c b/drivers/base/core.c
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -1091,7 +1091,9 @@ int device_links_check_suppliers(struct device *dev)
+ 		}
+ 		WRITE_ONCE(link->status, DL_STATE_CONSUMER_PROBE);
+ 	}
+-	dev->links.status = DL_DEV_PROBING;
++	/* really_probe() returns immediately on deferral, without cleanup. */
++	if (ret != -EPROBE_DEFER)
++		dev->links.status = DL_DEV_PROBING;
+ 
+ 	device_links_write_unlock();
+ 

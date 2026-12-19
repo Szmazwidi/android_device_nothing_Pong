@@ -1,0 +1,72 @@
+--- a/core/java/android/view/FrameQueueRecovery.java
++++ b/core/java/android/view/FrameQueueRecovery.java
+@@ -12,6 +12,7 @@
+     private final long[] mLastCorrections = new long[4];
+     private long mLastEligible120;
+     private long mLastSlow120;
++    private boolean mUiHold120;
+     private int mNext;
+     private long mAfter;
+     private int mGeneration;
+@@ -27,6 +28,7 @@
+     void reset() {
+         // Keep the rate limit across refresh switches, idle and focus changes.
+         mGeneration++;
++        mUiHold120 = false;
+         mLastId = mLastTarget = mLastSample = 0;
+         mLastPresent = mLastExpected = 0;
+         mCountdown = 7;
+@@ -39,6 +41,13 @@
+     void traversalFinished(long start, long syncStart, long syncEnd, long end) {
+         if (mPeriod <= 0 || end - start < mPeriod) return;
+         final boolean eligible120 = mPeriod == 8_333_333L && mLastId > 0;
++        // A genuine UI overrun already suspended probing. Only one mixed
++        // overrun in the middle of that hold can reuse its original expiry.
++        // reset() consumes this allowance and drops all pending fence samples.
++        final long lastId = mLastId;
++        final long lastTarget = mLastTarget;
++        final boolean insideUiHold = mUiHold120 && end - mLastSlow120 >= COOLDOWN_NS
++                && mAfter - end >= COOLDOWN_NS;
+         reset();
+         if (eligible120) {
+             final boolean isolated = mLastSlow120 == 0 || end - mLastSlow120 >= WINDOW_NS;
+@@ -47,7 +56,20 @@
+                 final long sync = syncEnd - syncStart;
+                 final long outside = (syncStart - start) + (end - syncEnd);
+                 if (outside < mPeriod && sync > outside && isolated) return;
+-                // Real UI pressure and repeats use the original backoff below.
++                if (insideUiHold && outside <= mPeriod * 3 / 4
++                        && end - start < mPeriod * 3 / 2) {
++                    return;
++                }
++                // A second mixed overrun, unknown timing or sustained UI work
++                // still restarts the full hold. Only real UI work can arm it.
++                mUiHold120 = outside >= mPeriod;
++                if (mUiHold120) {
++                    // Retain the cadence anchor, never the fence generation.
++                    // Otherwise the next continuous defer compares against zero
++                    // and clears the allowance as if the surface had changed.
++                    mLastId = lastId;
++                    mLastTarget = lastTarget;
++                }
+             }
+         }
+         mAfter = Math.max(mAfter, end + 2_000_000_000L);
+@@ -122,6 +144,7 @@
+         if (period == 8_333_333L) {
+             if (now - mLastEligible120 >= COOLDOWN_NS) {
+                 mLastSlow120 = 0;
++                mUiHold120 = false;
+             }
+             mLastEligible120 = now;
+         }
+@@ -140,6 +163,9 @@
+                 mLastCorrections[mNext] = now;
+                 mNext = (mNext + 1) % mLastCorrections.length;
+                 mAfter = now + COOLDOWN_NS;
++                if (android.os.Trace.isEnabled()) {
++                    android.os.Trace.setCounter("PongFrameDeferredVsync", id);
++                }
+                 reset();
+                 return true;
+             }

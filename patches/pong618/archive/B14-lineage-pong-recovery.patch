@@ -1,0 +1,671 @@
+diff --git a/minui/graphics.cpp b/minui/graphics.cpp
+index 94ebcbc3f846479dff63401face9b58f5f244624..8c40d5340801aaea8bb6847c1f9d2c03def2ae34 100644
+--- a/minui/graphics.cpp
++++ b/minui/graphics.cpp
+@@ -452,48 +452,39 @@ int gr_init(std::initializer_list<GraphicsBackend> backends) {
+     pixel_format = PixelFormat::UNKNOWN;
+   }
+ 
+-  int ret = gr_init_font("font", &gr_font);
+-  if (ret != 0) {
+-    printf("Failed to init font: %d, continuing graphic backend initialization without font file\n",
+-           ret);
+-  }
+-  ret = gr_init_font("font_menu", &gr_font_menu);
+-  if (ret != 0) {
+-    printf("Failed to init menu font: %d. Falling back to system font\n", ret);
+-    gr_font_menu = gr_font;
+-  }
+-
++  const bool flush = !android::base::GetBoolProperty("ro.minui.no_initial_modset_flush", false);
+   std::unique_ptr<MinuiBackend> minui_backend;
++  GRSurface* draw = nullptr;
+   for (GraphicsBackend backend : backends) {
+     minui_backend = create_backend(backend);
+-    if (!minui_backend) {
+-      printf("gr_init: minui_backend %d is a nullptr\n", backend);
+-      continue;
++    if (!minui_backend) continue;
++    draw = minui_backend->Init();
++    if (flush) {
++      // Both buffers must be presentable before publishing this backend to the UI.
++      for (int i = 0; draw && i < 2; ++i) {
++        draw = minui_backend->FlipForInit();
++      }
+     }
+-    gr_draw = minui_backend->Init();
+-    if (gr_draw) break;
+-  }
+-
+-  if (!gr_draw) {
+-    return -1;
++    if (draw) break;
+   }
++  if (!draw) return -1;
+ 
+   gr_backend = minui_backend.release();
++  gr_draw = draw;
+ 
+   int overscan_percent = android::base::GetIntProperty("ro.minui.overscan_percent", 0);
+-  overscan_offset_x = gr_draw->width * overscan_percent / 100;
+-  overscan_offset_y = gr_draw->height * overscan_percent / 100;
+-
+-  bool no_initial_modset_flush =
+-      android::base::GetBoolProperty("ro.minui.no_initial_modset_flush", false);
+-
+-  if (!no_initial_modset_flush) {
+-    gr_flip();
+-    gr_flip();
+-    if (!gr_draw) {
+-      printf("gr_init: gr_draw becomes nullptr after gr_flip\n");
+-      return -1;
+-    }
++  overscan_offset_x = draw->width * overscan_percent / 100;
++  overscan_offset_y = draw->height * overscan_percent / 100;
++
++  int ret = gr_init_font("font", &gr_font);
++  if (ret != 0) {
++    printf("Failed to init font: %d, continuing graphic backend initialization without font file\n",
++           ret);
++  }
++  ret = gr_init_font("font_menu", &gr_font_menu);
++  if (ret != 0) {
++    printf("Failed to init menu font: %d. Falling back to system font\n", ret);
++    gr_font_menu = gr_font;
+   }
+ 
+   std::string rotation_str =
+@@ -531,8 +522,18 @@ void gr_exit() {
+   delete gr_backend;
+   gr_backend = nullptr;
+ 
+-  delete gr_font;
+-  gr_font = nullptr;
++  gr_draw = nullptr;
++
++  if (gr_font_menu && gr_font_menu != gr_font) {
++    res_free_surface(gr_font_menu->texture);
++    free(gr_font_menu);
++  }
++  gr_font_menu = nullptr;
++  if (gr_font) {
++    res_free_surface(gr_font->texture);
++    free(gr_font);
++    gr_font = nullptr;
++  }
+ }
+ 
+ int gr_fb_width() {
+diff --git a/minui/graphics.h b/minui/graphics.h
+index ff063ae2384af82fe9b5c5b58760e412aa1a7a01..bed831f542d4a5fbc6fe65687626485568421320 100644
+--- a/minui/graphics.h
++++ b/minui/graphics.h
+@@ -34,6 +34,14 @@ class MinuiBackend {
+   // be displayed, and returns a new drawing surface.
+   virtual GRSurface* Flip() = 0;
+ 
++  // Initialization can abandon a backend before publishing its draw buffer.
++  GRSurface* FlipForInit() {
++    initializing_flip_ = true;
++    auto* surface = Flip();
++    initializing_flip_ = false;
++    return surface;
++  }
++
+   // Blank (or unblank) the default screen.
+   virtual void Blank(bool) = 0;
+ 
+@@ -45,6 +53,9 @@ class MinuiBackend {
+ 
+   // Device cleanup when drawing is done.
+   virtual ~MinuiBackend() = default;
++
++ protected:
++  bool initializing_flip_ = false;
+ };
+ 
+ #endif  // _GRAPHICS_H_
+diff --git a/minui/graphics_drm.cpp b/minui/graphics_drm.cpp
+index bc732119a8ce1327ef51f66731ff1ba4a505f16f..7485556f05b1041cffa155fb2ba93b841c773317 100644
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include "graphics_drm.h"
+ 
++#include <errno.h>
+ #include <fcntl.h>
+ #include <poll.h>
+ #include <stdio.h>
+@@ -24,9 +25,12 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
++#include <chrono>
+ #include <memory>
++#include <thread>
+ 
+ #include <android-base/macros.h>
++#include <android-base/properties.h>
+ #include <android-base/stringprintf.h>
+ #include <android-base/unique_fd.h>
+ #include <drm_fourcc.h>
+@@ -35,6 +39,19 @@
+ 
+ #include "minui/minui.h"
+ 
++// Recovery may restart before its normal log is copied. Use the existing recovery
++// kmsg permission so ramoops can retain these startup records across a reboot.
++static void LogStartupDrm(const std::string& message) {
++  const std::string line = "minui DRM startup: " + message + "\n";
++  fputs(line.c_str(), stderr);
++  android::base::unique_fd kmsg(open("/dev/kmsg", O_WRONLY | O_CLOEXEC | O_NONBLOCK));
++  if (kmsg != -1) {
++    const std::string record = "<5>" + line;
++    ssize_t ignored = write(kmsg, record.data(), record.size());
++    (void)ignored;
++  }
++}
++
+ GRSurfaceDrm::~GRSurfaceDrm() {
+   if (mmapped_buffer_) {
+     munmap(mmapped_buffer_, row_bytes * height);
+@@ -114,11 +131,9 @@ std::unique_ptr<GRSurfaceDrm> GRSurfaceDrm::Create(int drm_fd, int width, int he
+   auto surface = std::unique_ptr<GRSurfaceDrm>(new GRSurfaceDrm(
+       width, height, create_dumb.pitch, create_dumb.bpp / 8, drm_fd, create_dumb.handle));
+ 
+-  uint32_t handles[4], pitches[4], offsets[4];
+-
+-  handles[0] = surface->handle;
+-  pitches[0] = create_dumb.pitch;
+-  offsets[0] = 0;
++  const uint32_t handles[4] = {surface->handle};
++  const uint32_t pitches[4] = {create_dumb.pitch};
++  const uint32_t offsets[4] = {};
+   if (drmModeAddFB2(drm_fd, width, height, format, handles, pitches, offsets, &surface->fb_id, 0) !=
+       0) {
+     perror("Failed to drmModeAddFB2");
+@@ -193,11 +208,10 @@ void MinuiBackendDrm::Blank(bool blank, DrmConnector index) {
+ 
+   if (blank) {
+     DrmDisableCrtc(drm_fd, drmInterface->monitor_crtc);
+-  } else {
+-    DrmEnableCrtc(drm_fd, drmInterface->monitor_crtc,
+-                  drmInterface->GRSurfaceDrms[drmInterface->current_buffer],
+-                  &drmInterface->monitor_connector->connector_id);
+-
++  } else if (DrmEnableCrtc(drm_fd, drmInterface->monitor_crtc,
++                           drmInterface->GRSurfaceDrms[1 - drmInterface->current_buffer],
++                           &drmInterface->monitor_connector->connector_id)) {
++    // current_buffer is the surface handed to the caller for drawing.
+     active_display = index;
+   }
+ }
+@@ -209,34 +223,24 @@ bool MinuiBackendDrm::HasMultipleConnectors() {
+ static drmModeCrtc* find_crtc_for_connector(int fd, drmModeRes* resources,
+                                             drmModeConnector* connector) {
+   // Find the encoder. If we already have one, just use it.
+-  drmModeEncoder* encoder;
+   if (connector->encoder_id) {
+-    encoder = drmModeGetEncoder(fd, connector->encoder_id);
+-  } else {
+-    encoder = nullptr;
+-  }
+-
+-  int32_t crtc;
+-  if (encoder && encoder->crtc_id) {
+-    crtc = encoder->crtc_id;
+-    drmModeFreeEncoder(encoder);
+-    return drmModeGetCrtc(fd, crtc);
++    if (auto* encoder = drmModeGetEncoder(fd, connector->encoder_id)) {
++      uint32_t crtc = encoder->crtc_id;
++      drmModeFreeEncoder(encoder);
++      if (crtc) {
++        if (auto* active = drmModeGetCrtc(fd, crtc)) return active;
++      }
++    }
+   }
+ 
+   // Didn't find anything, try to find a crtc and encoder combo.
+-  crtc = -1;
+   for (int i = 0; i < connector->count_encoders; i++) {
+-    encoder = drmModeGetEncoder(fd, connector->encoders[i]);
+-
+-    if (encoder) {
+-      for (int j = 0; j < resources->count_crtcs; j++) {
+-        if (!(encoder->possible_crtcs & (1 << j))) continue;
+-        crtc = resources->crtcs[j];
+-        break;
+-      }
+-      if (crtc >= 0) {
+-        drmModeFreeEncoder(encoder);
+-        return drmModeGetCrtc(fd, crtc);
++    if (auto* encoder = drmModeGetEncoder(fd, connector->encoders[i])) {
++      uint32_t possible = encoder->possible_crtcs;
++      drmModeFreeEncoder(encoder);
++      for (int j = 0; j < resources->count_crtcs && j < 32; j++) {
++        if (!(possible & (1U << j))) continue;
++        if (auto* candidate = drmModeGetCrtc(fd, resources->crtcs[j])) return candidate;
+       }
+     }
+   }
+@@ -288,8 +292,11 @@ bool MinuiBackendDrm::FindAndSetMonitor(int fd, drmModeRes* resources) {
+   for (int i = 0; i < arraysize(kConnectorPriority) && drmConnectors.size() < DRM_MAX; i++) {
+     auto connectors = find_used_connector_by_type(fd, resources, kConnectorPriority[i]);
+     for (auto connector : connectors) {
+-      drmConnectors.push_back(connector);
+-      if (drmConnectors.size() >= DRM_MAX) break;
++      if (drmConnectors.size() < DRM_MAX) {
++        drmConnectors.push_back(connector);
++      } else {
++        drmModeFreeConnector(connector);
++      }
+     }
+   }
+ 
+@@ -322,13 +329,12 @@ bool MinuiBackendDrm::FindAndSetMonitor(int fd, drmModeRes* resources) {
+ }
+ 
+ void MinuiBackendDrm::DisableNonMainCrtcs(int fd, drmModeRes* resources, drmModeCrtc* main_crtc) {
+-  for (int i = 0; i < resources->count_connectors; i++) {
+-    drmModeConnector* connector = drmModeGetConnector(fd, resources->connectors[i]);
+-    drmModeCrtc* crtc = find_crtc_for_connector(fd, resources, connector);
+-    if (crtc->crtc_id != main_crtc->crtc_id) {
+-      DrmDisableCrtc(fd, crtc);
++  for (int i = 0; i < resources->count_crtcs; i++) {
++    if (resources->crtcs[i] == main_crtc->crtc_id) continue;
++    if (auto* crtc = drmModeGetCrtc(fd, resources->crtcs[i])) {
++      if (crtc->mode_valid) DrmDisableCrtc(fd, crtc);
++      drmModeFreeCrtc(crtc);
+     }
+-    drmModeFreeCrtc(crtc);
+   }
+ }
+ 
+@@ -354,7 +360,8 @@ GRSurface* MinuiBackendDrm::Init() {
+ 
+     /* Use this device if it has at least one connected monitor. */
+     if (res->count_crtcs > 0 && res->count_connectors > 0) {
+-      if (find_first_connected_connector(fd.get(), res)) {
++      if (auto* connected = find_first_connected_connector(fd.get(), res)) {
++        drmModeFreeConnector(connected);
+         drm_fd = fd.release();
+         break;
+       }
+@@ -366,11 +373,13 @@ GRSurface* MinuiBackendDrm::Init() {
+ 
+   if (drm_fd == -1 || res == nullptr) {
+     perror("Failed to find/open a drm device");
++    LogStartupDrm("no usable DRM device");
+     return nullptr;
+   }
+ 
+   if (!FindAndSetMonitor(drm_fd, res)) {
+     fprintf(stderr, "Failed to find main monitor_connector\n");
++    LogStartupDrm("no main connector");
+     drmModeFreeResources(res);
+     return nullptr;
+   }
+@@ -380,6 +389,7 @@ GRSurface* MinuiBackendDrm::Init() {
+       drm[i].monitor_crtc = find_crtc_for_connector(drm_fd, res, drm[i].monitor_connector);
+       if (!drm[i].monitor_crtc) {
+         fprintf(stderr, "Failed to find monitor_crtc, drm index=%d\n", i);
++        LogStartupDrm(android::base::StringPrintf("no CRTC for display=%d", i));
+         drmModeFreeResources(res);
+         return nullptr;
+       }
+@@ -393,6 +403,7 @@ GRSurface* MinuiBackendDrm::Init() {
+       drm[i].GRSurfaceDrms[1] = GRSurfaceDrm::Create(drm_fd, width, height);
+       if (!drm[i].GRSurfaceDrms[0] || !drm[i].GRSurfaceDrms[1]) {
+         fprintf(stderr, "Failed to create GRSurfaceDrm, drm index=%d\n", i);
++        LogStartupDrm(android::base::StringPrintf("framebuffer allocation failed display=%d", i));
+         drmModeFreeResources(res);
+         return nullptr;
+       }
+@@ -405,11 +416,25 @@ GRSurface* MinuiBackendDrm::Init() {
+ 
+   drmModeFreeResources(res);
+ 
+-  // We will likely encounter errors in the backend functions (i.e. Flip) if EnableCrtc fails.
++  const auto* connector = drm[DRM_MAIN].monitor_connector;
++  const auto* crtc = drm[DRM_MAIN].monitor_crtc;
++  // Keep the tested Pong panel handoff before the first modeset. Other panels
++  // need no delay. This is separate from the deadline for the first two flips.
++  if (android::base::GetProperty("ro.product.device", "") == "Pong") {
++    LogStartupDrm("pre-modeset wait begin: 5000 ms");
++    std::this_thread::sleep_for(std::chrono::milliseconds(5000));
++    LogStartupDrm("pre-modeset wait complete");
++  }
++  LogStartupDrm(android::base::StringPrintf("modeset begin connector=%u crtc=%u mode=%ux%u",
++                                          connector->connector_id, crtc->crtc_id,
++                                          static_cast<unsigned>(crtc->mode.hdisplay),
++                                          static_cast<unsigned>(crtc->mode.vdisplay)));
+   if (!DrmEnableCrtc(drm_fd, drm[DRM_MAIN].monitor_crtc, drm[DRM_MAIN].GRSurfaceDrms[1],
+                      &drm[DRM_MAIN].monitor_connector->connector_id)) {
++    LogStartupDrm("modeset failed");
+     return nullptr;
+   }
++  LogStartupDrm("modeset complete");
+ 
+   return drm[DRM_MAIN].GRSurfaceDrms[0].get();
+ }
+@@ -423,29 +448,57 @@ static void page_flip_complete(__unused int fd,
+ }
+ 
+ GRSurface* MinuiBackendDrm::Flip() {
+-  GRSurface* surface = NULL;
++  using namespace std::chrono;
++  const bool initializing = initializing_flip_;
++  constexpr auto kInitFlipTimeout = milliseconds(1500);
++  // One deadline must cover all retries and events unrelated to this flip.
++  const auto deadline = steady_clock::now() + kInitFlipTimeout;
+   DrmInterface* current_drm = &drm[active_display];
+-  bool ongoing_flip = true;
++  bool runtime_flip_pending = false;
++  bool& ongoing_flip = initializing ? initial_flip_pending_ : runtime_flip_pending;
+ 
+-  if (!current_drm->monitor_connector) {
++  if (!current_drm->monitor_connector || ongoing_flip) {
+     fprintf(stderr, "Unsupported. active_display = %d\n", active_display);
+     return nullptr;
+   }
+ 
++  ongoing_flip = true;
++  if (initializing) {
++    LogStartupDrm(android::base::StringPrintf("page flip begin crtc=%u buffer=%d",
++                                             current_drm->monitor_crtc->crtc_id,
++                                             current_drm->current_buffer));
++  }
+   if (drmModePageFlip(drm_fd, current_drm->monitor_crtc->crtc_id,
+                       current_drm->GRSurfaceDrms[current_drm->current_buffer]->fb_id,
+                       DRM_MODE_PAGE_FLIP_EVENT, &ongoing_flip) != 0) {
++    ongoing_flip = false;
+     fprintf(stderr, "Failed to drmModePageFlip, active_display=%d", active_display);
++    if (initializing) LogStartupDrm("page flip queue failed");
+     return nullptr;
+   }
+ 
+   while (ongoing_flip) {
++    int timeout = -1;
++    if (initializing) {
++      auto remaining = ceil<milliseconds>(deadline - steady_clock::now());
++      if (remaining <= milliseconds::zero()) {
++        LogStartupDrm("page flip timed out");
++        return nullptr;
++      }
++      timeout = static_cast<int>(remaining.count());
++    }
+     struct pollfd fds = {
+       .fd = drm_fd,
+       .events = POLLIN
+     };
+ 
+-    if (poll(&fds, 1, -1) == -1 || !(fds.revents & POLLIN)) {
++    const int ready = poll(&fds, 1, timeout);
++    if (ready < 0 && errno == EINTR) continue;
++    if (ready == -1 || !(fds.revents & POLLIN)) {
++      if (initializing) {
++        LogStartupDrm(ready == 0 ? "page flip timed out" : "page flip poll failed");
++        return nullptr;
++      }
+       perror("Failed to poll() on drm fd");
+       break;
+     }
+@@ -456,14 +509,18 @@ GRSurface* MinuiBackendDrm::Flip() {
+     };
+ 
+     if (drmHandleEvent(drm_fd, &evctx) != 0) {
++      if (initializing) {
++        LogStartupDrm("page flip event handling failed");
++        return nullptr;
++      }
+       perror("Failed to drmHandleEvent");
+       break;
+     }
+   }
+ 
++  if (initializing) LogStartupDrm("page flip complete");
+   current_drm->current_buffer = 1 - current_drm->current_buffer;
+-  surface = current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
+-  return surface;
++  return current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
+ }
+ 
+ MinuiBackendDrm::~MinuiBackendDrm() {
+@@ -473,6 +530,7 @@ MinuiBackendDrm::~MinuiBackendDrm() {
+       drmModeFreeCrtc(drm[i].monitor_crtc);
+       drmModeFreeConnector(drm[i].monitor_connector);
+     }
++    for (auto& surface : drm[i].GRSurfaceDrms) surface.reset();
+   }
+   close(drm_fd);
+   drm_fd = -1;
+diff --git a/minui/graphics_drm.h b/minui/graphics_drm.h
+index a8c9886e5a5160ec488fe5192774da41cc118be7..e6bc1a710b1962af3c1557dceb9bebdea99d98be 100644
+--- a/minui/graphics_drm.h
++++ b/minui/graphics_drm.h
+@@ -79,4 +79,5 @@ class MinuiBackendDrm : public MinuiBackend {
+ 
+   int drm_fd{ -1 };
+   DrmConnector active_display = DRM_MAIN;
++  bool initial_flip_pending_ = false;
+ };
+diff --git a/recovery_ui/include/recovery_ui/screen_ui.h b/recovery_ui/include/recovery_ui/screen_ui.h
+index 32990fb368018f8fbf711746a95af7bfb2cbb57c..fb950c65df80da7f50d73208be0a80bbf2f15539 100644
+--- a/recovery_ui/include/recovery_ui/screen_ui.h
++++ b/recovery_ui/include/recovery_ui/screen_ui.h
+@@ -171,22 +171,13 @@ class TextMenu : public Menu {
+ 
+   // The number of displayable items is only known after we started drawing the menu (to consider logo, header, etc.)
+   // Make it settable after the menu is created
+-  void SetMenuHeight(int height) {
+-    if (!calibrated_height_) {
+-      max_display_items_ = (height + draw_funcs_.MenuItemSpacing()) /
+-                           (draw_funcs_.MenuItemHeight() + draw_funcs_.MenuItemSpacing());
+-      menu_start_ = std::max(0, (int)selection_ - (int)max_display_items_ + 1);
+-      calibrated_height_ = true;
+-    }
+-  }
++  void SetMenuHeight(int height) override;
+ 
+  private:
+   // The menu is scrollable to display more items. Used on wear devices who have smaller screens.
+   const bool wrappable_;
+-  // Did we compute our max height already?
+-  bool calibrated_height_;
+   // The max number of menu items to fit vertically on a screen.
+-  size_t max_display_items_;
++  size_t max_display_items_ = 0;
+   // The length of each item to fit horizontally on a screen.
+   const size_t max_item_length_;
+   // The menu headers.
+@@ -194,7 +185,7 @@ class TextMenu : public Menu {
+   // The actual menu items trimmed to fit the given properties.
+   std::vector<std::string> text_items_;
+   // The first item to display on the screen.
+-  size_t menu_start_;
++  size_t menu_start_ = 0;
+ 
+   // Height in pixels of each character.
+   int char_height_;
+diff --git a/recovery_ui/screen_ui.cpp b/recovery_ui/screen_ui.cpp
+index 0dcc4c6dde9f9fb3f217d8786bc7e20b0812ee75..f309931ce827d1184aa0ba7f692cbe8c509b27f3 100644
+--- a/recovery_ui/screen_ui.cpp
++++ b/recovery_ui/screen_ui.cpp
+@@ -77,7 +77,6 @@ TextMenu::TextMenu(bool wrappable, size_t max_length,
+                    size_t initial_selection, int char_height, const DrawInterface& draw_funcs)
+     : Menu(initial_selection, draw_funcs),
+       wrappable_(wrappable),
+-      calibrated_height_(false),
+       max_item_length_(max_length),
+       text_headers_(headers),
+       char_height_(char_height) {
+@@ -112,6 +111,17 @@ size_t TextMenu::ItemsCount() const {
+   return text_items_.size();
+ }
+ 
++void TextMenu::SetMenuHeight(int height) {
++  // The footer has no trailing gap. Recompute when the banner or display changes.
++  const int spacing = draw_funcs_.MenuItemSpacing();
++  const int row = draw_funcs_.MenuItemHeight();
++  const size_t visible = (row <= 0 || height < row) ? 0 : 1 + (height - row) / (row + spacing);
++  if (visible == max_display_items_) return;
++  max_display_items_ = visible;
++  menu_start_ = 0;
++  if (visible && selection_ >= 0) Select(selection_);
++}
++
+ bool TextMenu::ItemsOverflow(std::string* cur_selection_str) const {
+   if (ItemsCount() <= max_display_items_) {
+     return false;
+@@ -137,8 +147,8 @@ int TextMenu::Select(int sel) {
+     selection_ = sel;
+   }
+ 
+-  if (selection_ >= 0) {
+-    if (selection_ < menu_start_) {
++  if (selection_ >= 0 && max_display_items_ != 0) {
++    if (static_cast<size_t>(selection_) < menu_start_) {
+       menu_start_ = selection_;
+     } else if (static_cast<size_t>(selection_) >= MenuEnd()) {
+       menu_start_ = selection_ - max_display_items_ + 1;
+@@ -149,25 +159,24 @@ int TextMenu::Select(int sel) {
+ }
+ 
+ int TextMenu::SelectVisible(int relative_sel) {
+-  int sel = relative_sel;
+-  if (menu_start_ > 0) {
+-    sel += menu_start_;
++  if (relative_sel < 0 || static_cast<size_t>(relative_sel) >= MenuEnd() - MenuStart()) {
++    return Device::kNoAction;
+   }
+-
+-  return Select(sel);
++  return Select(MenuStart() + relative_sel);
+ }
+ 
+ int TextMenu::Scroll(int updown) {
++  if (max_display_items_ == 0) return selection_;
+   if ((updown > 0 && menu_start_ + max_display_items_ < ItemsCount()) ||
+       (updown < 0 && menu_start_ > 0)) {
+-    menu_start_ += updown;
++    menu_start_ = updown > 0 ? menu_start_ + 1 : menu_start_ - 1;
+ 
+     /* We can receive a kInvokeItem event from a different source than touch,
+        like from Power button. For this reason, selection should not get out of
+        the screen. Constrain it to the first or last visible item of the list */
+-    if (selection_ < menu_start_) {
++    if (selection_ < 0 || static_cast<size_t>(selection_) < menu_start_) {
+       selection_ = menu_start_;
+-    } else if (selection_ >= menu_start_ + max_display_items_) {
++    } else if (static_cast<size_t>(selection_) >= MenuEnd()) {
+       selection_ = menu_start_ + max_display_items_ - 1;
+     }
+   }
+@@ -212,7 +221,7 @@ int TextMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
+   offset += horizontal_rule_height;
+ 
+   std::string unused;
+-  if (ItemsOverflow(&unused)) {
++  if (max_display_items_ > 0 && ItemsOverflow(&unused)) {
+     int container_height = max_display_items_ * (2 * padding + char_height_ + spacing);
+     int bar_height = container_height / (text_items_.size() - max_display_items_ + 1);
+     int start_y = y + item_container_offset + bar_height * menu_start_;
+@@ -839,6 +848,12 @@ void ScreenRecoveryUI::draw_screen_locked() {
+   draw_battery_capacity_locked();
+ }
+ 
++static Point BackIconOrigin(int logo_x, int logo_height, int margin_x, int margin_y,
++                            int width, int height) {
++  return Point(margin_x + (logo_x - margin_x) / 2 - width / 2,
++               margin_y + logo_height - logo_height / 2 - height / 2);
++}
++
+ // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
+ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
+     const std::vector<std::string>& help_message) {
+@@ -855,10 +870,10 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
+     if (!menu_->IsMain()) {
+       auto icon_w = gr_get_width(back_icon_.get());
+       auto icon_h = gr_get_height(back_icon_.get());
+-      auto icon_x = (centered_x - margin_width_) / 2 - icon_w / 2 + margin_width_;
+-      auto icon_y = y - logo_height / 2 - icon_h / 2;
++      const auto icon = BackIconOrigin(centered_x, logo_height, margin_width_, margin_height_,
++                                       icon_w, icon_h);
+       gr_blit(back_icon_sel_ && menu_->selection() == -1 ? back_icon_sel_.get() : back_icon_.get(),
+-              0, 0, icon_w, icon_h, icon_x, icon_y);
++              0, 0, icon_w, icon_h, icon.x(), icon.y());
+     }
+ 
+     int x = margin_width_ + kMenuIndent;
+@@ -894,7 +909,8 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
+ // Draws the battery capacity on the screen. Should only be called with updateMutex locked.
+ void ScreenRecoveryUI::draw_battery_capacity_locked() {
+   int x;
+-  int y = margin_height_ + gr_get_height(lineage_logo_.get());
++  const auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
++  int y = margin_height_ + gr_get_height(logo.get());
+   int icon_x, icon_y, icon_h, icon_w;
+ 
+   if (is_battery_less) return;
+@@ -1518,8 +1534,7 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
+   // Correct position for touch rotation
+   switch (gr_touch_rotation()) {
+     case GRRotation::NONE:
+-      point.x(ScreenWidth() * scaleX);
+-      point.y(ScreenHeight() * scaleY);
++      point = p;
+       break;
+     case GRRotation::RIGHT:
+       point.x(ScreenWidth() * scaleY);
+@@ -1544,16 +1559,14 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
+   if (menu_) {
+     if (!menu_->IsMain()) {
+       // Back arrow hitbox
+-      const static int logo_width = gr_get_width(lineage_logo_.get());
+-      const static int logo_height = gr_get_height(lineage_logo_.get());
+-      const static int icon_w = gr_get_width(back_icon_.get());
+-      const static int icon_h = gr_get_height(back_icon_.get());
+-      const static int centered_x = ScreenWidth() / 2 - logo_width / 2;
+-      const static int icon_x = centered_x / 2 - icon_w / 2;
+-      const static int icon_y = margin_height_ + logo_height / 2 - icon_h / 2;
+-
+-      if (point.x() >= icon_x && point.x() <= icon_x + icon_w &&
+-          point.y() >= icon_y && point.y() <= icon_y + icon_h) {
++      const auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
++      const int icon_w = gr_get_width(back_icon_.get());
++      const int icon_h = gr_get_height(back_icon_.get());
++      const int logo_x = ScreenWidth() / 2 - gr_get_width(logo.get()) / 2;
++      const auto icon = BackIconOrigin(logo_x, gr_get_height(logo.get()), margin_width_,
++                                       margin_height_, icon_w, icon_h);
++      if (point.x() >= icon.x() && point.x() < icon.x() + icon_w &&
++          point.y() >= icon.y() && point.y() < icon.y() + icon_h) {
+         return Device::kGoBack;
+       }
+     }
+@@ -1561,17 +1574,21 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
+     const int menu_item_height = MenuItemHeight();
+     const int menu_item_height_with_spacing = menu_item_height + MenuItemSpacing();
+ 
+-    if (point.y() >= menu_start_y_ &&
+-        point.y() < menu_start_y_ + menu_->ItemsCount() * menu_item_height_with_spacing) {
++    if (menu_item_height <= 0 || menu_item_height_with_spacing <= 0 ||
++        point.x() < 0 || point.x() >= ScreenWidth() || point.y() >= ScreenHeight()) {
++      return Device::kNoAction;
++    }
++    if (point.y() >= menu_start_y_) {
+       int old_sel = menu_->selection();
+       int relative_sel = (point.y() - menu_start_y_) / menu_item_height_with_spacing;
++      if (static_cast<size_t>(relative_sel) >= menu_->ItemsCount()) return Device::kNoAction;
+       int menu_item_start_y = menu_start_y_ + (relative_sel * menu_item_height_with_spacing);
+-      if (point.y() > menu_item_start_y + menu_item_height) {
++      if (point.y() >= menu_item_start_y + menu_item_height) {
+         // The touch is in the spacing area between two menu items.
+         return Device::kNoAction;
+       }
+       new_sel = menu_->SelectVisible(relative_sel);
+-      if (new_sel != -1 && new_sel != old_sel) {
++      if (new_sel >= 0 && new_sel != old_sel) {
+         update_screen_locked();
+       }
+     }

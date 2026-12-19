@@ -1,0 +1,22 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -270,7 +270,7 @@
+         hasWindowFocus() && viewModel.cameraController.isTapToFocusEnabled &&
+             currentPhotoPreview(config)
+ 
+-    // On Pong's main camera CameraX can send START on the previous continuous
++    // On both rear Pong cameras CameraX can send START on the previous continuous
+     // request. Switching to AUTO one frame later drops the lock immediately.
+     // Wait for the applied request, then let PreviewView meter the original tap.
+     private fun focusOnTap(event: MotionEvent): Boolean {
+@@ -280,7 +280,8 @@
+         ) return false
+         val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
+             ?: return false
+-        if (config.camera.cameraId != "0" || config.extensionMode != ExtensionMode.NONE ||
++        if ((config.camera.cameraId != "0" && config.camera.cameraId != "2") ||
++            config.extensionMode != ExtensionMode.NONE ||
+             !canFocus(config)
+         ) return false
+         val control = viewModel.cameraController.camera2CameraControl ?: return false

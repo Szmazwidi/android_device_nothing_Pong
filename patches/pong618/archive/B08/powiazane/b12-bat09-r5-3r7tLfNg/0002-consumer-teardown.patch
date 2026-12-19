@@ -1,0 +1,95 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -516,6 +516,7 @@
+ 	struct work_struct		battery_check_work;
+ #ifdef NT_CHG
+ 	struct work_struct		nt_update_event;
++	struct proc_dir_entry		*nt_chg_proc_dir;
+ #endif
+ 	int				fake_soc;
+ 	bool				block_tx;
+@@ -4555,10 +4556,10 @@
+ 	struct device *dev = &pdev->dev;
+ 	struct pmic_glink_client_data client_data = { };
+ 	int rc, i;
++	bool class_registered = false;
+ #ifdef NT_CHG
+ 	struct psy_state *pst;
+ 	int adsp_init_try = 0;
+-	struct proc_dir_entry *nt_chg_proc_dir = NULL;
+ #endif
+ 
+ 	bcdev = devm_kzalloc(&pdev->dev, sizeof(*bcdev), GFP_KERNEL);
+@@ -4687,15 +4688,17 @@
+ 		goto error;
+ 	}
+ 
++	class_registered = true;
+ #ifdef NT_CHG
+-	nt_chg_proc_dir =  proc_mkdir("charger", NULL);
+-	if(!nt_chg_proc_dir){
++	bcdev->nt_chg_proc_dir = proc_mkdir("charger", NULL);
++	if (!bcdev->nt_chg_proc_dir) {
+ 		pr_err("proc dir creates failed !!\n");
+-		return -ENOMEM;
+-	}
+-	create_aging_proc_file(bcdev, nt_chg_proc_dir);
++		rc = -ENOMEM;
++		goto error;
++	}
++	create_aging_proc_file(bcdev, bcdev->nt_chg_proc_dir);
+ 	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+-		if (!proc_create_data(entries[i].name, 0666, nt_chg_proc_dir, &(entries[i].fops), bcdev)){
++		if (!proc_create_data(entries[i].name, 0666, bcdev->nt_chg_proc_dir, &(entries[i].fops), bcdev)){
+ 			pr_info("%s: create /proc/charger/%s failed\\n",__func__, entries[i].name);
+ 		}
+ 	}
+@@ -4730,12 +4733,18 @@
+ 	mutex_lock(&bcdev->rw_lock);
+ 	mutex_unlock(&bcdev->rw_lock);
+ 
+-	pmic_glink_unregister_client(bcdev->client);
++	unregister_reboot_notifier(&bcdev->reboot_notifier);
++#ifdef NT_CHG
++	if (bcdev->nt_chg_proc_dir)
++		proc_remove(bcdev->nt_chg_proc_dir);
++	cancel_work_sync(&bcdev->nt_update_event);
++#endif
++	if (class_registered)
++		class_unregister(&bcdev->battery_class);
+ 	cancel_work_sync(&bcdev->usb_type_work);
+ 	cancel_work_sync(&bcdev->subsys_up_work);
+ 	cancel_work_sync(&bcdev->battery_check_work);
+-	complete(&bcdev->ack);
+-	unregister_reboot_notifier(&bcdev->reboot_notifier);
++	pmic_glink_unregister_client(bcdev->client);
+ reg_error:
+ 	if (bcdev->notifier_cookie)
+ 		panel_event_notifier_unregister(bcdev->notifier_cookie);
+@@ -4758,14 +4767,22 @@
+ 	if (bcdev->notifier_cookie)
+ 		panel_event_notifier_unregister(bcdev->notifier_cookie);
+ 
++	unregister_reboot_notifier(&bcdev->reboot_notifier);
++#ifdef NT_CHG
++	if (bcdev->nt_chg_proc_dir)
++		proc_remove(bcdev->nt_chg_proc_dir);
++	cancel_work_sync(&bcdev->nt_update_event);
++#endif
++	cancel_delayed_work_sync(&bcdev->nt_update_status_work);
++	cancel_work_sync(&bcdev->subsys_up_work);
++	cancel_work_sync(&bcdev->usb_type_work);
++	cancel_work_sync(&bcdev->battery_check_work);
++	if (bcdev->chg_wake)
++		wakeup_source_unregister(bcdev->chg_wake);
+ 	device_init_wakeup(bcdev->dev, false);
+ 	debugfs_remove_recursive(bcdev->debugfs_dir);
+ 	class_unregister(&bcdev->battery_class);
+ 	pmic_glink_unregister_client(bcdev->client);
+-	cancel_work_sync(&bcdev->subsys_up_work);
+-	cancel_work_sync(&bcdev->usb_type_work);
+-	cancel_work_sync(&bcdev->battery_check_work);
+-	unregister_reboot_notifier(&bcdev->reboot_notifier);
+ 
+ 	return;
+ }

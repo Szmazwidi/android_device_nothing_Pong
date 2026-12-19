@@ -1,0 +1,78 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -15,8 +15,12 @@
+ import androidx.camera.core.ImageCapture
+ import androidx.camera.video.MediaStoreOutputOptions
+ import androidx.exifinterface.media.ExifInterface
++import java.io.ByteArrayInputStream
++import java.io.DataInputStream
++import java.io.InputStream
+ import java.io.OutputStream
++import java.nio.ByteBuffer
+ import java.text.SimpleDateFormat
+ import java.util.Locale
+ 
+ object StorageUtils {
+@@ -110,6 +114,9 @@
+                     exif.saveAttributes()
+                 }
+             }
++            checkNotNull(resolver.openInputStream(uri)).use {
++                verifyMaximumJpeg(jpeg, it, mirror || location != null)
++            }
+             values.clear()
+             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+             check(resolver.update(uri, values, null, null) == 1)
+@@ -120,6 +127,51 @@
+         }
+     }
+ 
++    // EXIF edits may replace APP1 segments. All other JPEG headers, scan bytes and
++    // the end marker must survive before the pending MediaStore row becomes visible.
++    private fun verifyMaximumJpeg(source: ByteArray, stored: InputStream, edited: Boolean) {
++        val expected = DataInputStream(ByteArrayInputStream(source))
++        val actual = DataInputStream(stored.buffered())
++        val chunk = ByteArray(64 * 1024)
++
++        fun compareBytes(count: Int) {
++            var left = count
++            while (left > 0) {
++                val n = minOf(left, chunk.size)
++                val start = source.size - expected.available()
++                actual.readFully(chunk, 0, n)
++                check(expected.skipBytes(n) == n &&
++                    ByteBuffer.wrap(source, start, n) == ByteBuffer.wrap(chunk, 0, n)) { "JPEG data changed" }
++                left -= n
++            }
++        }
++
++        fun nextMarker(stream: DataInputStream): Int {
++            while (true) {
++                check(stream.readUnsignedByte() == 0xff)
++                var marker = stream.readUnsignedByte()
++                while (marker == 0xff) marker = stream.readUnsignedByte()
++                if (marker != 0xe1) return marker
++                val size = stream.readUnsignedShort() - 2
++                check(size >= 0 && stream.skipBytes(size) == size)
++            }
++        }
++
++        if (edited) {
++            check(expected.readUnsignedShort() == 0xffd8 && actual.readUnsignedShort() == 0xffd8)
++            while (true) {
++                val marker = nextMarker(expected)
++                check(nextMarker(actual) == marker) { "JPEG header changed" }
++                if (marker == 0xda) break
++                val length = expected.readUnsignedShort()
++                check(length >= 2 && length == actual.readUnsignedShort())
++                compareBytes(length - 2)
++            }
++        }
++        compareBytes(expected.available())
++        check(actual.read() == -1) { "Unexpected JPEG trailer" }
++    }
++
+     private fun getTimeString(timestamp: Long): String {
+         return SimpleDateFormat(FILENAME_FORMAT, Locale.US).format(timestamp)
+     }

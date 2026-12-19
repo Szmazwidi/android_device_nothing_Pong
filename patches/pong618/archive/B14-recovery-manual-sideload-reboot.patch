@@ -1,0 +1,117 @@
+diff --git a/install/adb_install.cpp b/install/adb_install.cpp
+index 24b937b..dbf534a 100644
+--- a/install/adb_install.cpp
++++ b/install/adb_install.cpp
+@@ -90,7 +90,7 @@ static bool WriteStatusToFd(MinadbdCommandStatus status, int fd) {
+ 
+ // Installs the package from FUSE. Returns the installation result and whether it should continue
+ // waiting for new commands.
+-static auto AdbInstallPackageHandler(Device* device, InstallResult* result) {
++static auto AdbInstallPackageHandler(Device* device, std::atomic<InstallResult>* result) {
+   // How long (in seconds) we wait for the package path to be ready. It doesn't need to be too long
+   // because the minadbd service has already issued an install command. FUSE_SIDELOAD_HOST_PATHNAME
+   // will start to exist once the host connects and starts serving a package. Poll for its
+@@ -126,7 +126,7 @@ static auto AdbInstallPackageHandler(Device* device, InstallResult* result) {
+   return std::make_pair(*result == INSTALL_SUCCESS, should_continue);
+ }
+ 
+-static auto AdbRebootHandler(MinadbdCommand command, InstallResult* result,
++static auto AdbRebootHandler(MinadbdCommand command, std::atomic<InstallResult>* result,
+                              Device::BuiltinAction* reboot_action) {
+   // Use Device::REBOOT_{FASTBOOT,RECOVERY,RESCUE}, instead of the ones with ENTER_. This allows
+   // rebooting back into fastboot/recovery/rescue mode through bootloader, which may use a newly
+@@ -189,7 +189,8 @@ static bool HandleMessageFromMinadbd(int socket_fd,
+ // TODO(xunchang) add a wrapper function and kill the minadbd service there.
+ static void ListenAndExecuteMinadbdCommands(
+     RecoveryUI* ui, pid_t minadbd_pid, android::base::unique_fd&& socket_fd,
+-    const std::map<MinadbdCommand, CommandFunction>& command_map) {
++    const std::map<MinadbdCommand, CommandFunction>& command_map,
++    const std::atomic<InstallResult>& install_result, bool show_menu) {
+   android::base::unique_fd epoll_fd(epoll_create1(O_CLOEXEC));
+   if (epoll_fd == -1) {
+     PLOG(ERROR) << "Failed to create epoll";
+@@ -237,6 +238,11 @@ static void ListenAndExecuteMinadbdCommands(
+         return;
+       }
+       if (!HandleMessageFromMinadbd(socket_fd.get(), command_map)) {
++        // The host reply has been sent. A reboot must also dismiss the visible
++        // Cancel menu, including when it arrives before ShowMenu starts.
++        if (show_menu && install_result == INSTALL_REBOOT) {
++          ui->InterruptKey();
++        }
+         kill(minadbd_pid, SIGKILL);
+         return;
+       }
+@@ -279,7 +285,7 @@ static void ListenAndExecuteMinadbdCommands(
+ //
+ static void CreateMinadbdServiceAndExecuteCommands(
+     Device* device, const std::map<MinadbdCommand, CommandFunction>& command_map,
+-    bool rescue_mode) {
++    const std::atomic<InstallResult>& install_result, bool rescue_mode) {
+   signal(SIGPIPE, SIG_IGN);
+ 
+   android::base::unique_fd recovery_socket;
+@@ -319,17 +325,19 @@ static void CreateMinadbdServiceAndExecuteCommands(
+   }
+ 
+   RecoveryUI* ui = device->GetUI();
++  const bool show_menu = ui->IsTextVisible();
+   std::thread listener_thread(ListenAndExecuteMinadbdCommands, ui, child,
+-                              std::move(recovery_socket), std::ref(command_map));
++                              std::move(recovery_socket), std::cref(command_map),
++                              std::cref(install_result), show_menu);
+ 
+-  if (ui->IsTextVisible()) {
++  if (show_menu) {
+     std::vector<std::string> headers{ rescue_mode ? "Rescue mode" : "ADB Sideload" };
+     std::vector<std::string> entries{ "Cancel" };
+     size_t chosen_item = ui->ShowMenu(
+         headers, entries, 0, true,
+         std::bind(&Device::HandleMenuKey, device, std::placeholders::_1, std::placeholders::_2));
+ 
+-    if (chosen_item != Device::kDoSideload) {
++    if (chosen_item != Device::kDoSideload && install_result != INSTALL_REBOOT) {
+       // Kill minadbd if 'cancel' was selected, to abort sideload.
+       kill(child, SIGKILL);
+     }
+@@ -338,6 +346,9 @@ static void CreateMinadbdServiceAndExecuteCommands(
+   if (listener_thread.joinable()) {
+     listener_thread.join();
+   }
++  if (show_menu && install_result == INSTALL_REBOOT) {
++    ui->ResetKeyInterruptStatus();
++  }
+ 
+   int status;
+   waitpid(child, &status, 0);
+@@ -363,7 +374,7 @@ InstallResult ApplyFromAdb(Device* device, bool rescue_mode, Device::BuiltinActi
+ 
+   RecoveryUI* ui = device->GetUI();
+ 
+-  InstallResult install_result = INSTALL_NONE;
++  std::atomic<InstallResult> install_result{ INSTALL_NONE };
+   std::map<MinadbdCommand, CommandFunction> command_map{
+     { MinadbdCommand::kInstall, std::bind(&AdbInstallPackageHandler, device, &install_result) },
+     { MinadbdCommand::kRebootAndroid, std::bind(&AdbRebootHandler, MinadbdCommand::kRebootAndroid,
+@@ -393,7 +404,7 @@ InstallResult ApplyFromAdb(Device* device, bool rescue_mode, Device::BuiltinActi
+     ui->Print("\n\nWaiting for rescue commands...\n");
+   }
+ 
+-  CreateMinadbdServiceAndExecuteCommands(device, command_map, rescue_mode);
++  CreateMinadbdServiceAndExecuteCommands(device, command_map, install_result, rescue_mode);
+ 
+   // Clean up before switching to the older state, for example setting the state
+   // to none sets sys/class/android_usb/android0/enable to 0.
+diff --git a/recovery_ui/include/recovery_ui/ui.h b/recovery_ui/include/recovery_ui/ui.h
+index 1ed0a4e..7a5a1e5 100644
+--- a/recovery_ui/include/recovery_ui/ui.h
++++ b/recovery_ui/include/recovery_ui/ui.h
+@@ -360,7 +360,7 @@ class RecoveryUI {
+   // Key event input queue
+   std::mutex event_queue_mutex;
+   std::condition_variable event_queue_cond;
+-  bool key_interrupted_;
++  std::atomic_bool key_interrupted_;
+   InputEvent event_queue[256];
+   int event_queue_len;
+ 

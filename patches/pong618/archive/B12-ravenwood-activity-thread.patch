@@ -1,0 +1,12 @@
+diff --git a/ravenwood/texts/ravenwood-framework-policies.txt b/ravenwood/texts/ravenwood-framework-policies.txt
+--- a/ravenwood/texts/ravenwood-framework-policies.txt
++++ b/ravenwood/texts/ravenwood-framework-policies.txt
+@@ -121,6 +121,8 @@
+     method prepareToLeaveProcess exp
+ 
+ class android.app.ActivityThread exp
++    # LoadedApk uses the real system-thread flag during app setup.
++    method isSystem ()Z keep  # no-pta
+ class android.app.ActivityThread$H exp
+ class android.app.Instrumentation exp
+     method startActivitySync (Landroid/content/Intent;Landroid/os/Bundle;)Landroid/app/Activity; redirect

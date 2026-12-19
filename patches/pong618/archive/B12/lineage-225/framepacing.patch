@@ -1,0 +1,61 @@
+--- a/device/nothing/Pong/lineage_Pong.mk
++++ b/device/nothing/Pong/lineage_Pong.mk
+@@ -30,3 +30,6 @@
+     DeviceProduct=Pong \
+     SystemDevice=Pong \
+     SystemName=Pong
++
++# Scope the two existing frame pacing flags to this product.
++PRODUCT_RELEASE_CONFIG_MAPS += device/nothing/Pong/configs/framepacing/release_config_map.textproto
+--- /dev/null
++++ b/device/nothing/Pong/configs/framepacing/release_config_map.textproto
+@@ -0,0 +1,6 @@
++default_containers: "system"
++
++release_config {
++    name: "cp2a"
++    flag_value_files: "release_configs/cp2a.textproto"
++}
+--- /dev/null
++++ b/device/nothing/Pong/configs/framepacing/release_configs/cp2a.textproto
+@@ -0,0 +1,2 @@
++name: "cp2a"
++aconfig_value_sets: "//device/nothing/Pong:aconfig_value_set-pong-framepacing"
+--- /dev/null
++++ b/device/nothing/Pong/configs/framepacing/Android.bp
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: Apache-2.0
++// Pong integration by Szmazwidi and Codex.
++aconfig_values {
++    name: "aconfig-values-pong-framepacing",
++    package: "android.view.flags",
++    srcs: [
++        "buffer_stuffing_multi_recovery_flag_values.textproto",
++        "buffer_stuffing_recovery_threshold_flag_values.textproto",
++    ],
++}
++
++aconfig_value_set {
++    name: "aconfig_value_set-pong-framepacing",
++    values: ["aconfig-values-pong-framepacing"],
++}
+--- /dev/null
++++ b/device/nothing/Pong/configs/framepacing/buffer_stuffing_multi_recovery_flag_values.textproto
+@@ -0,0 +1,7 @@
++# AOSP build/release trunk_staging, fixed for the Pong user build.
++flag_value {
++  package: "android.view.flags"
++  name: "buffer_stuffing_multi_recovery"
++  state: ENABLED
++  permission: READ_ONLY
++}
+--- /dev/null
++++ b/device/nothing/Pong/configs/framepacing/buffer_stuffing_recovery_threshold_flag_values.textproto
+@@ -0,0 +1,7 @@
++# AOSP build/release trunk_staging, fixed for the Pong user build.
++flag_value {
++  package: "android.view.flags"
++  name: "buffer_stuffing_recovery_threshold"
++  state: ENABLED
++  permission: READ_ONLY
++}

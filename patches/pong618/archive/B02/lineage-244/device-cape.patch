@@ -1,0 +1,27 @@
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -74,7 +74,12 @@
+     'vendor/etc/init/vendor.qti.media.c2@1.0-service.rc': blob_fixup()
+         .regex_replace(r'writepid\s+/dev/cpuset/foreground/tasks', 'task_profiles ProcessCapacityHigh HighPerformance'),
+     ('vendor/etc/media_codecs_cape.xml', 'vendor/etc/media_codecs_cape_vendor.xml'): blob_fixup()
+-        .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', ''),
++        .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', '')
++        .regex_replace(r'(?m)^    <Include href="media_codecs_dolby_audio\.xml" />\n', '')
++        .regex_replace(
++            r'(?m)^    <Include href="media_codecs_c2_audio\.xml" />$',
++            r'\g<0>\n    <Include href="media_codecs_dolby_audio.xml" />',
++        ),
+     ('vendor/lib64/libarcsoft_dark_vision_raw.so'): blob_fixup()
+         .clear_symbol_version('remote_handle_close')
+         .clear_symbol_version('remote_handle_invoke')
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -1499,7 +1499,7 @@
+ vendor/etc/init/vendor.qti.media.c2audio@1.0-service.rc|51841b9c67dd26b7fe82e24109f1e0a663a3e04a
+ vendor/etc/media_cape/video_system_specs.json|483c0b51832f9c6d24fa0a1e7a61a0d00c94752a
+ vendor/etc/media_codecs_c2_audio.xml|96a01590c621f86a627cccbb4074c17700a31734
+-vendor/etc/media_codecs_cape.xml|a405c7ef0b8508fc9cbda2fb3c84a46d07d38e47|66348ca4ee32ad7b37ad4e53c16b945b06661aa6
++vendor/etc/media_codecs_cape.xml|a405c7ef0b8508fc9cbda2fb3c84a46d07d38e47|a0a2f49f84dd04c4ac27b8b14835dee763344f1e
+ vendor/etc/media_codecs_performance_cape.xml|94d09e6ccda6b7fda07a613c0c3a3d9c3263e210
+ vendor/etc/media_codecs_performance_cape_vendor.xml|fa80e9bbe2c4cdbeb2d6306b42e82803821d68e6
+ vendor/etc/media_profiles.xml|eaf6421cbcf17529c89d2632fd7e97cfe9eec8d6

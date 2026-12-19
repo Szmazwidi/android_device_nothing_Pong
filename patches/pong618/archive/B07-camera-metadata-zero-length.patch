@@ -1,0 +1,41 @@
+diff --git a/camera/src/camera_metadata.c b/camera/src/camera_metadata.c
+index ef197fe..344f2d1 100644
+--- a/camera/src/camera_metadata.c
++++ b/camera/src/camera_metadata.c
+@@ -304,10 +304,10 @@ size_t calculate_camera_metadata_size(size_t entry_count,
+     size_t memory_needed = sizeof(camera_metadata_t);
+     // Start entry list at aligned boundary
+     memory_needed = ALIGN_TO(memory_needed, ENTRY_ALIGNMENT);
+-    memory_needed += sizeof(camera_metadata_buffer_entry_t[entry_count]);
++    memory_needed += sizeof(camera_metadata_buffer_entry_t) * entry_count;
+     // Start buffer list at aligned boundary
+     memory_needed = ALIGN_TO(memory_needed, DATA_ALIGNMENT);
+-    memory_needed += sizeof(uint8_t[data_count]);
++    memory_needed += sizeof(uint8_t) * data_count;
+     // Make sure camera metadata can be stacked in continuous memory
+     memory_needed = ALIGN_TO(memory_needed, METADATA_PACKET_ALIGNMENT);
+     return memory_needed;
+@@ -362,9 +362,9 @@ camera_metadata_t* copy_camera_metadata(void *dst, size_t dst_size,
+     metadata->vendor_id = src->vendor_id;
+ 
+     memcpy(get_entries(metadata), get_entries(src),
+-            sizeof(camera_metadata_buffer_entry_t[metadata->entry_count]));
++            sizeof(camera_metadata_buffer_entry_t) * metadata->entry_count);
+     memcpy(get_data(metadata), get_data(src),
+-            sizeof(uint8_t[metadata->data_count]));
++            sizeof(uint8_t) * metadata->data_count);
+ 
+     assert(validate_camera_metadata_structure(metadata, NULL) == OK);
+     return metadata;
+@@ -635,9 +635,9 @@ int append_camera_metadata(camera_metadata_t *dst,
+     }
+ 
+     memcpy(get_entries(dst) + dst->entry_count, get_entries(src),
+-            sizeof(camera_metadata_buffer_entry_t[src->entry_count]));
++            sizeof(camera_metadata_buffer_entry_t) * src->entry_count);
+     memcpy(get_data(dst) + dst->data_count, get_data(src),
+-            sizeof(uint8_t[src->data_count]));
++            sizeof(uint8_t) * src->data_count);
+     if (dst->data_count != 0) {
+         camera_metadata_buffer_entry_t *entry = get_entries(dst) + dst->entry_count;
+         for (size_t i = 0; i < src->entry_count; i++, entry++) {

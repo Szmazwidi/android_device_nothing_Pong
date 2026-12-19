@@ -1,0 +1,37 @@
+Subject: [PATCH] ImageReader: preserve JNI errors and report missing planes
+
+Pong local follow-up to B07-lineage-pong-camera-jni.patch. Apache-2.0.
+---
+--- a/core/jni/android_media_ImageReader.cpp
++++ b/core/jni/android_media_ImageReader.cpp
+@@ -923,10 +923,11 @@
+ 
+     jobjectArray surfacePlanes = env->NewObjectArray(numPlanes, gSurfacePlaneClassInfo.clazz,
+             /*initial_element*/NULL);
+-    if (surfacePlanes == NULL) {
+-        jniThrowRuntimeException(env, "Failed to create SurfacePlane arrays,"
+-                " probably out of memory");
+-        return NULL;
++    if (surfacePlanes == nullptr) {
++        if (!env->ExceptionCheck()) {
++            jniThrowRuntimeException(env, "Failed to allocate SurfacePlane array");
++        }
++        return nullptr;
+     }
+     if (isFormatOpaque(halReaderFormat)) {
+         // Return 0 element surface array.
+@@ -960,7 +961,13 @@
+         // Finally, create this SurfacePlane.
+         jobject surfacePlane = env->NewObject(gSurfacePlaneClassInfo.clazz,
+                     gSurfacePlaneClassInfo.ctor, thiz, rowStride, pixelStride, byteBuffer);
+-        if (surfacePlane == nullptr) return nullptr;
++        if (surfacePlane == nullptr) {
++            if (!env->ExceptionCheck()) {
++                jniThrowException(env, "java/lang/IllegalStateException",
++                                  "Failed to allocate SurfacePlane");
++            }
++            return nullptr;
++        }
+         env->SetObjectArrayElement(surfacePlanes, i, surfacePlane);
+         if (env->ExceptionCheck()) return nullptr;
+     }

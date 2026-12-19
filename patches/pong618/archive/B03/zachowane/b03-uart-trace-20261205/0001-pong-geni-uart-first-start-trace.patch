@@ -1,0 +1,259 @@
+diff --git a/drivers/tty/serial/msm_geni_serial.c b/drivers/tty/serial/msm_geni_serial.c
+--- a/drivers/tty/serial/msm_geni_serial.c
++++ b/drivers/tty/serial/msm_geni_serial.c
+@@ -210,8 +210,44 @@
+ /*1.1 version specifies that is support both ioctl as well as sysfs*/
+ #define HS_UART_DRIVER_VERSION	"1.1"
+ 
++struct pong_geni_uart_sample {
++	unsigned int line;
++	int result;
++	u32 detail;
++	bool pm_active;
++	unsigned int tx, rx;
++	unsigned int frame, parity, overrun, brk;
++};
++
+ #define CREATE_TRACE_POINTS
+ #include "serial_trace.h"
++
++/* Pong's Bluetooth UART is GENI SE at 0x894000. */
++#define PONG_BT_UART_BASE	0x894000
++
++static __always_inline void pong_trace_uart(struct uart_port *uport,
++					    const char *phase, int result, u32 detail)
++{
++	struct pong_geni_uart_sample sample;
++
++	if (!trace_pong_geni_uart_enabled() || uport->mapbase != PONG_BT_UART_BASE)
++		return;
++
++	sample = (struct pong_geni_uart_sample) {
++		.line = uport->line,
++		.result = result,
++		.detail = detail,
++		.pm_active = pm_runtime_active(uport->dev),
++		.tx = READ_ONCE(uport->icount.tx),
++		.rx = READ_ONCE(uport->icount.rx),
++		.frame = READ_ONCE(uport->icount.frame),
++		.parity = READ_ONCE(uport->icount.parity),
++		.overrun = READ_ONCE(uport->icount.overrun),
++		.brk = READ_ONCE(uport->icount.brk),
++	};
++
++	trace_pong_geni_uart(phase, &sample);
++}
+ 
+ /* FTRACE Logging */
+ static void __ftrace_dbg(struct device *dev, const char *fmt, ...)
+@@ -1389,6 +1425,7 @@
+ 	if (!uart_console(uport) && !pm_runtime_active(uport->dev)) {
+ 		UART_LOG_DBG(port->ipc_log_misc, uport->dev,
+ 			     "%s.Device is not in active state, %s\n", __func__, current->comm);
++		pong_trace_uart(uport, "cts_not_sampled", 0, 0);
+ 		return mctrl | TIOCM_CTS;
+ 	}
+ 
+@@ -1404,6 +1441,8 @@
+ 	UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s: geni_ios:0x%x, mctrl:0x%x\n",
+ 		     __func__, geni_ios, mctrl);
+ 
++	pong_trace_uart(uport, "cts_sample", !!(mctrl & TIOCM_CTS),
++			!!(geni_ios & IO2_DATA_IN));
+ 	return mctrl;
+ }
+ 
+@@ -1429,6 +1468,7 @@
+ 		UART_LOG_DBG(port->ipc_log_misc, uport->dev,
+ 			     "%s.Device is not in active state, %s: mctrl=0x%x\n",
+ 			     __func__, current->comm, mctrl);
++		pong_trace_uart(uport, "rfr_skipped_inactive", 0, mctrl);
+ 		return;
+ 	}
+ 
+@@ -1457,6 +1497,7 @@
+ 		     "%s:%s, mctrl=0x%x, manual_rfr=0x%x, flow=%s\n",
+ 		     __func__, current->comm, mctrl, uart_manual_rfr,
+ 		     (port->manual_flow ? "OFF" : "ON"));
++	pong_trace_uart(uport, "rfr_set", port->manual_flow, uart_manual_rfr);
+ }
+ 
+ static const char *msm_geni_serial_get_type(struct uart_port *uport)
+@@ -1930,6 +1971,7 @@
+ 	UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
+ 		     "%s: Start\n", __func__);
+ 	uart_xmit_advance(uport, port->xmit_size);
++	pong_trace_uart(uport, "gsi_tx_done", 0, port->xmit_size);
+ 	geni_se_tx_dma_unprep(&port->se, port->tx_dma, port->xmit_size);
+ 	port->tx_dma = (dma_addr_t)NULL;
+ 	port->xmit_size = 0;
+@@ -2001,6 +2043,7 @@
+ 			     "%s: ret %d rx_bytes %d\n", __func__, ret, rx_bytes);
+ 
+ 	uport->icount.rx += ret;
++	pong_trace_uart(uport, "gsi_rx", ret, rx_bytes);
+ 	tty_flip_buffer_push(tport);
+ 	dump_ipc(uport, port->ipc_log_rx, "GSI Rx",
+ 		 (char *)port->rx_gsi_buf[port->count], 0, rx_bytes);
+@@ -2989,6 +3032,7 @@
+ 		dev_err(uport->dev, "%s: ret %d rx_bytes %d\n", __func__, ret, rx_bytes);
+ 
+ 	uport->icount.rx += ret;
++	pong_trace_uart(uport, "fifo_rx", ret, rx_bytes);
+ 	tty_flip_buffer_push(tport);
+ 	dump_ipc(uport, port->ipc_log_rx, "Rx", (char *)port->rx_fifo, 0, rx_bytes);
+ 	return ret;
+@@ -3085,6 +3129,7 @@
+ 	 * so we must clear it again here after our writes.
+ 	 */
+ 	geni_write_reg(M_TX_FIFO_WATERMARK_EN, membase, SE_GENI_M_IRQ_CLEAR);
++	pong_trace_uart(uport, "fifo_tx_queued", 0, i);
+ 
+ exit_handle_tx:
+ 	irq_en = geni_read_reg(membase, SE_GENI_M_IRQ_EN);
+@@ -3241,6 +3286,7 @@
+ 	}
+ 
+ 	uport->icount.rx += rx_bytes_copied;
++	pong_trace_uart(uport, "dma_rx", rx_bytes_copied, 0);
+ 	tty_flip_buffer_push(tport);
+ 	dump_ipc(uport, port->ipc_log_rx, "DMA Rx", (char *)port->rx_buf, 0, rx_bytes_copied);
+ 	/*
+@@ -3270,6 +3316,7 @@
+ 	unsigned long long exec_time = 0, sw_time, comp_time;
+ 
+ 	uart_xmit_advance(uport, port->xmit_size);
++	pong_trace_uart(uport, "dma_tx_done", 0, port->xmit_size);
+ 	if (port->tx_dma)
+ 		geni_se_tx_dma_unprep(&port->se, port->tx_dma, port->xmit_size);
+ 
+@@ -3357,6 +3404,8 @@
+ 	 * avoid data push to framework from handle_rx_console()
+ 	 * API for stop_rx case.
+ 	 */
++	if (s_irq_status & (S_GP_IRQ_0_EN | S_GP_IRQ_1_EN | S_GP_IRQ_2_EN | S_GP_IRQ_3_EN))
++		pong_trace_uart(uport, "fifo_rx_error", 0, s_irq_status);
+ 	if (s_irq_status & (S_CMD_CANCEL_EN | S_CMD_ABORT_EN)) {
+ 		ret = true;
+ 		drop_rx = true;
+@@ -3466,6 +3515,10 @@
+ 				     "%s dma_rx_status:0x%x\n", __func__, dma_rx_status);
+ 			msm_geni_update_uart_error_code(port, UART_ERROR_RX_SBE_ERROR);
+ 		}
++
++		if (dma_rx_status & (UART_DMA_RX_PARITY_ERR | UART_DMA_RX_FRAMING_ERR |
++				     UART_DMA_RX_BREAK | RX_SBE))
++			pong_trace_uart(uport, "dma_rx_error", 0, dma_rx_status);
+ 
+ 		if (dma_rx_status & (RX_EOT | RX_GENI_CANCEL_IRQ | RX_DMA_DONE))
+ 			ret = true;
+@@ -3544,11 +3597,15 @@
+ 		goto exit_geni_serial_isr;
+ 	}
+ 
+-	if (m_irq_status & (M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN))
++	if (m_irq_status & (M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN)) {
+ 		uport->icount.cts++;
++		pong_trace_uart(uport, "cts_irq", 0,
++				m_irq_status & (M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN));
++	}
+ 
+ 	if (s_irq_status & S_RX_FIFO_WR_ERR_EN) {
+ 		uport->icount.overrun++;
++		pong_trace_uart(uport, "rx_overrun", 0, 0);
+ 		tty_insert_flip_char(tport, 0, TTY_OVERRUN);
+ 		UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s.sirq 0x%x buf_overrun:%d\n",
+ 			     __func__, s_irq_status, uport->icount.buf_overrun);
+@@ -3756,6 +3813,7 @@
+ 	unsigned long long start_time;
+ 
+ 	UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s: %d\n", __func__, true);
++	pong_trace_uart(uport, "shutdown_begin", 0, port->xfer_mode);
+ 	port->port_state = UART_PORT_SHUTDOWN_IN_PROGRESS;
+ 
+ 	start_time = geni_capture_start_time(&port->se, port->ipc_log_kpi,
+@@ -3955,12 +4013,14 @@
+ 					     __func__, port->uart_kpi);
+ 	UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s: Start %d\n", __func__, true);
+ 
++	pong_trace_uart(uport, "startup_begin", 0, 0);
+ 	if (likely(!uart_console(uport))) {
+ 		port->resuming_from_deep_sleep = false;
+ 
+ 		ret = msm_geni_serial_power_on(&port->uport);
+ 		if (ret) {
+ 			dev_err(uport->dev, "%s:Failed to power on %d\n", __func__, ret);
++			pong_trace_uart(uport, "startup_end", ret, 0);
+ 			return ret;
+ 		}
+ 	}
+@@ -3999,6 +4059,7 @@
+ 		msm_geni_serial_power_off(&port->uport);
+ 	UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s: ret:%d\n", __func__, ret);
+ 
++	pong_trace_uart(uport, "startup_end", ret, port->xfer_mode);
+ 	return ret;
+ }
+ 
+@@ -5469,6 +5530,7 @@
+ 	UART_LOG_DBG(port->ipc_log_pwr, dev, "%s: End %d\n", __func__, ret);
+ 	__pm_relax(port->geni_wake);
+ exit_runtime_suspend:
++	pong_trace_uart(&port->uport, "runtime_suspend_end", ret, port->port_state);
+ 	return ret;
+ }
+ 
+@@ -5538,6 +5600,7 @@
+ 	}
+ 
+ exit_runtime_resume:
++	pong_trace_uart(&port->uport, "runtime_resume_end", ret, port->port_state);
+ 	return ret;
+ }
+ 
+diff --git a/drivers/tty/serial/serial_trace.h b/drivers/tty/serial/serial_trace.h
+--- a/drivers/tty/serial/serial_trace.h
++++ b/drivers/tty/serial/serial_trace.h
+@@ -31,6 +31,42 @@
+ 	TP_printk("%s: %s", __get_str(name),  __get_str(msg))
+ );
+ 
++
++TRACE_EVENT(pong_geni_uart,
++	TP_PROTO(const char *phase, const struct pong_geni_uart_sample *sample),
++	TP_ARGS(phase, sample),
++	TP_STRUCT__entry(
++		__string(phase, phase)
++		__field(unsigned int, line)
++		__field(int, result)
++		__field(u32, detail)
++		__field(bool, pm_active)
++		__field(unsigned int, tx)
++		__field(unsigned int, rx)
++		__field(unsigned int, frame)
++		__field(unsigned int, parity)
++		__field(unsigned int, overrun)
++		__field(unsigned int, brk)
++	),
++	TP_fast_assign(
++		__assign_str(phase);
++		__entry->line = sample->line;
++		__entry->result = sample->result;
++		__entry->detail = sample->detail;
++		__entry->pm_active = sample->pm_active;
++		__entry->tx = sample->tx;
++		__entry->rx = sample->rx;
++		__entry->frame = sample->frame;
++		__entry->parity = sample->parity;
++		__entry->overrun = sample->overrun;
++		__entry->brk = sample->brk;
++	),
++	TP_printk("phase=%s line=%u result=%d detail=0x%x pm_active=%d tx=%u rx=%u frame=%u parity=%u overrun=%u break=%u",
++		  __get_str(phase), __entry->line, __entry->result, __entry->detail,
++		  __entry->pm_active, __entry->tx, __entry->rx, __entry->frame,
++		  __entry->parity, __entry->overrun, __entry->brk)
++);
++
+ #endif /* _TRACE_SERIAL_TRACE_H */
+ 
+ /* This part must be outside protection */

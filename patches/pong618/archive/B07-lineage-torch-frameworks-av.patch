@@ -1,0 +1,170 @@
+diff --git a/services/camera/libcameraservice/Android.bp b/services/camera/libcameraservice/Android.bp
+--- a/services/camera/libcameraservice/Android.bp
++++ b/services/camera/libcameraservice/Android.bp
+@@ -246,6 +246,19 @@
+     ] + select(soong_config_variable("camera", "package_name"), {
+         "com.nothing.device.package_name": ["-DCAMERA_PACKAGE_NAME=\"com.nothing.device.package_name\""],
+         default: [],
++    }) + select((
++        soong_config_variable("libcameraservice", "ext_lib"),
++        soong_config_variable("pong_camera", "torch_618"),
++    ), {
++        ("//device/nothing/Pong:libcameraservice_extension.Pong", true): ["-DPONG_HIDL_TORCH_618"],
++        (default, default): [],
++    }),
++    whole_static_libs: select((
++        soong_config_variable("libcameraservice", "ext_lib"),
++        soong_config_variable("pong_camera", "torch_618"),
++    ), {
++        ("//device/nothing/Pong:libcameraservice_extension.Pong", true): ["//device/nothing/Pong:libcameraservice_extension.Pong"],
++        (default, default): [],
+     }),
+ }
+ 
+diff --git a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+--- a/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
++++ b/services/camera/libcameraservice/common/hidl/HidlProviderInfo.cpp
+@@ -14,6 +14,9 @@
+  * limitations under the License.
+  */
+ #include "HidlProviderInfo.h"
++#ifdef PONG_HIDL_TORCH_618
++#include "common/CameraProviderExtension.h"
++#endif
+ #include "common/HalConversionsTemplated.h"
+ #include "common/CameraProviderInfoTemplated.h"
+ 
+@@ -50,6 +53,46 @@
+ 
+ using hardware::camera::provider::V2_5::DeviceState;
+ using hardware::ICameraService;
++
++#ifdef PONG_HIDL_TORCH_618
++namespace {
++// The board extension controls only the rear flash pair. The provider owns
++// the gate. Never route a front, external or secondary camera to these LEDs.
++bool usePongTorch(const std::string& id, bool flash) {
++    return flash && id == "0" && supportsTorchStrengthControlExt();
++}
++
++status_t setPongTorch(const sp<hardware::camera::device::V3_2::ICameraDevice>& device,
++        bool enabled, int32_t level, int32_t& current) {
++    using hardware::camera::common::V1_0::TorchMode;
++    if (device == nullptr) return DEAD_OBJECT;
++    if (enabled && (level < 1 || level > getTorchMaxStrengthLevelExt())) return BAD_VALUE;
++
++    auto gate = [&](bool on) -> status_t {
++        auto result = device->setTorchMode(on ? TorchMode::ON : TorchMode::OFF);
++        if (!result.isOk()) return DEAD_OBJECT;
++        return HidlProviderInfo::mapToStatusT(static_cast<Status>(result));
++    };
++    status_t status = gate(enabled);
++    if (status != OK) return status;
++    status = setTorchStrengthLevelCheckedExt(level, enabled);
++    if (status != OK) {
++        if (enabled) {
++            status_t off = gate(false);
++            if (off == OK) {
++                (void)setTorchStrengthLevelCheckedExt(getTorchDefaultStrengthLevelExt(), false);
++                current = getTorchDefaultStrengthLevelExt();
++            } else {
++                ALOGE("Unable to turn off torch after programming failure: %d", off);
++            }
++        }
++        return status;
++    }
++    current = enabled ? level : getTorchDefaultStrengthLevelExt();
++    return OK;
++}
++} // namespace
++#endif
+ 
+ status_t HidlProviderInfo::mapToStatusT(const Status& s)  {
+     switch(s) {
+@@ -711,6 +754,20 @@
+         mHasFlashUnit = true;
+         // Fix up flash strength tags for devices without these keys.
+         res = fixupTorchStrengthTags();
++#ifdef PONG_HIDL_TORCH_618
++        if (res == OK && usePongTorch(mId, mHasFlashUnit)) {
++            // Publish the pair atomically. Manual capture flash is a separate capability.
++            const int32_t normal = getTorchDefaultStrengthLevelExt();
++            const int32_t maximum = getTorchMaxStrengthLevelExt();
++            CameraMetadata updated(mCameraCharacteristics);
++            res = updated.isEmpty() ? NO_MEMORY :
++                    updated.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &maximum, 1);
++            if (res == OK) {
++                res = updated.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL, &normal, 1);
++            }
++            if (res == OK) mCameraCharacteristics.swap(updated);
++        }
++#endif
+         if (OK != res) {
+             ALOGE("%s: Unable to add default ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL and"
+                     "ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL tags: %s (%d)", __FUNCTION__,
+@@ -836,17 +893,44 @@
+ status_t HidlProviderInfo::HidlDeviceInfo3::setTorchMode(bool enabled) {
+     using hardware::camera::common::V1_0::TorchMode;
+     const sp<hardware::camera::device::V3_2::ICameraDevice> interface = startDeviceInterface();
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        return setPongTorch(interface, enabled, getTorchDefaultStrengthLevelExt(),
++                mTorchStrengthLevel);
++    }
++#endif
+     Status s = interface->setTorchMode(enabled ? TorchMode::ON : TorchMode::OFF);
+     return mapToStatusT(s);
+ }
+ 
+ status_t HidlProviderInfo::HidlDeviceInfo3::turnOnTorchWithStrengthLevel(
+-        int32_t /*torchStrengthLevel*/) {
++        int32_t torchStrengthLevel) {
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        if (torchStrengthLevel < 1 || torchStrengthLevel > mTorchMaximumStrengthLevel) {
++            return BAD_VALUE;
++        }
++        return setPongTorch(startDeviceInterface(), true, torchStrengthLevel, mTorchStrengthLevel);
++    }
++#else
++    (void)torchStrengthLevel;
++#endif
+     ALOGE("%s HIDL does not support turning on torch with variable strength", __FUNCTION__);
+     return INVALID_OPERATION;
+ }
+ 
+-status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t * /*torchStrength*/) {
++status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t* torchStrength) {
++#ifdef PONG_HIDL_TORCH_618
++    if (usePongTorch(mId, mHasFlashUnit)) {
++        if (torchStrength == nullptr) return BAD_VALUE;
++        const int32_t value = getTorchStrengthLevelExt();
++        if (value < 0) return value;
++        *torchStrength = value;
++        return OK;
++    }
++#else
++    (void)torchStrength;
++#endif
+     ALOGE("%s HIDL does not support variable torch strength level", __FUNCTION__);
+     return INVALID_OPERATION;
+ }
+diff --git a/services/camera/libcameraservice/common/CameraProviderExtension.h b/services/camera/libcameraservice/common/CameraProviderExtension.h
+new file mode 100644
+--- /dev/null
++++ b/services/camera/libcameraservice/common/CameraProviderExtension.h
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++
++#include <stdint.h>
++
++// Static board extension. Only the checked operation is used by the HIDL adapter.
++bool supportsTorchStrengthControlExt();
++bool supportsSetTorchModeExt();
++int32_t getTorchMaxStrengthLevelExt();
++int32_t getTorchDefaultStrengthLevelExt();
++int32_t getTorchStrengthLevelExt();
++int32_t setTorchStrengthLevelCheckedExt(int32_t level, bool enabled);
++void setTorchStrengthLevelExt(int32_t level, bool enabled);
++void setTorchModeExt(bool enabled);

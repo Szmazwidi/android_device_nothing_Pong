@@ -1,0 +1,255 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -425,9 +425,15 @@
+ };
+ 
+ static void pong_bat_remember_limit(struct pong_bat_limit *limit, u32 value,
+-				    int rc)
++				    int rc, u32 previous_fcc)
+ {
+-	if (!rc || (rc != -EOPNOTSUPP && limit->valid && value < limit->value)) {
++	u32 ceiling = limit->valid ? limit->value : previous_fcc;
++
++	/* Only transport uncertainty can preserve an unacknowledged reduction.
++	 * Never treat an explicit rejection or a failed increase as success.
++	 */
++	if (!rc || ((rc == -ETIMEDOUT || rc == -ENOTCONN || rc == -EIO) &&
++		    value < ceiling)) {
+ 		limit->value = value;
+ 		limit->valid = true;
+ 	}
+@@ -487,7 +493,6 @@
+ 	u32				thermal_fcc_ua;
+ 	u32				restrict_fcc_ua;
+ 	struct pong_bat_limit		replay_fcc;
+-	struct pong_bat_limit		replay_icl;
+ 	u32				thermal_fcc_step;
+ 	u32				connector_type;
+ 	u32				usb_prev_mode;
+@@ -805,8 +810,10 @@
+ 	property = pong_bat_property_opcode(hdr->opcode);
+ 	if (property && len != sizeof(*req))
+ 		return -EINVAL;
+-	if (fresh_value && (hdr->opcode != BC_BATTERY_STATUS_GET ||
+-	    (req->property_id != BATT_CURR_NOW && req->property_id != BATT_VOLT_NOW)))
++	if (fresh_value && !((hdr->opcode == BC_BATTERY_STATUS_GET &&
++	    (req->property_id == BATT_CURR_NOW || req->property_id == BATT_VOLT_NOW)) ||
++	    (hdr->opcode == BC_USB_STATUS_GET &&
++	    (req->property_id == USB_ONLINE || req->property_id == USB_ADAP_TYPE))))
+ 		return -EINVAL;
+ 
+ 	down_read(&bcdev->state_sem);
+@@ -859,13 +866,14 @@
+ 	return battery_chg_xfer(bcdev, data, len, NULL);
+ }
+ 
+-static int pong_bat_read_fresh(struct battery_chg_dev *bcdev, u32 id, u32 *value)
++static int pong_bat_read_fresh(struct battery_chg_dev *bcdev, u32 opcode,
++			       u32 id, u32 *value)
+ {
+ 	struct battery_charger_req_msg req = { 0 };
+ 
+ 	req.hdr.owner = MSG_OWNER_BC;
+ 	req.hdr.type = MSG_TYPE_REQ_RESP;
+-	req.hdr.opcode = BC_BATTERY_STATUS_GET;
++	req.hdr.opcode = opcode;
+ 	req.property_id = id;
+ 	return battery_chg_xfer(bcdev, &req, sizeof(req), value);
+ }
+@@ -875,10 +883,10 @@
+ 	u32 current_raw, voltage_uv;
+ 	int rc;
+ 
+-	rc = pong_bat_read_fresh(bcdev, BATT_CURR_NOW, &current_raw);
++	rc = pong_bat_read_fresh(bcdev, BC_BATTERY_STATUS_GET, BATT_CURR_NOW, &current_raw);
+ 	if (rc)
+ 		return rc == -ENOTCONN ? -ENODATA : rc;
+-	rc = pong_bat_read_fresh(bcdev, BATT_VOLT_NOW, &voltage_uv);
++	rc = pong_bat_read_fresh(bcdev, BC_BATTERY_STATUS_GET, BATT_VOLT_NOW, &voltage_uv);
+ 	if (rc)
+ 		return rc == -ENOTCONN ? -ENODATA : rc;
+ 	return pong_bat_power_uw(current_raw, voltage_uv, value);
+@@ -1298,25 +1306,12 @@
+ 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+ 	int rc;
+ 
+-	mutex_lock(&bcdev->limits_lock);
+ 	rc = read_property_id(bcdev, pst, USB_ADAP_TYPE);
+ 	if (rc < 0) {
+ 		pr_err("Failed to read USB_ADAP_TYPE rc=%d\n", rc);
+-		mutex_unlock(&bcdev->limits_lock);
+ 		return;
+ 	}
+ 
+-	/* The NT_CHG ICL path accepts SDP only. Invalidate other adapters. */
+-	if (pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_SDP
+-#ifndef NT_CHG
+-	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_PD
+-	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_CDP
+-	    && pst->prop[USB_ADAP_TYPE] != POWER_SUPPLY_USB_TYPE_C
+-#endif
+-	   )
+-		bcdev->replay_icl.valid = false;
+-	mutex_unlock(&bcdev->limits_lock);
+-
+ 	pr_debug("usb_adap_type: %u\n", pst->prop[USB_ADAP_TYPE]);
+ 
+ 	switch (pst->prop[USB_ADAP_TYPE]) {
+@@ -2446,19 +2441,22 @@
+ static int usb_psy_set_icl_locked(struct battery_chg_dev *bcdev, u32 prop_id, int val)
+ {
+ 	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_USB];
+-	u32 temp;
++	u32 temp, online, adapter;
+ 	int rc;
+ 
+ 	temp = val < 0 ? UINT_MAX : (u32)val;
+-	rc = read_property_id(bcdev, pst, USB_ADAP_TYPE);
+-	if (rc < 0) {
+-		pr_err("Failed to read prop USB_ADAP_TYPE, rc=%d\n", rc);
+-		pong_bat_remember_limit(&bcdev->replay_icl, temp, rc);
++	/* Cached adapter data must not authorize a new ICL transaction. */
++	rc = pong_bat_read_fresh(bcdev, BC_USB_STATUS_GET, USB_ONLINE, &online);
++	if (rc)
++		return rc;
++	if (online != 1)
++		return -ENOTCONN;
++	rc = pong_bat_read_fresh(bcdev, BC_USB_STATUS_GET, USB_ADAP_TYPE, &adapter);
++	if (rc)
+ 		return rc;
+-	}
+ 
+ 	/* Allow this only for SDP, CDP or USB_PD and not for other charger types */
+-	switch (pst->prop[USB_ADAP_TYPE]) {
++	switch (adapter) {
+ 	case POWER_SUPPLY_USB_TYPE_SDP:
+ 
+ #ifndef NT_CHG
+@@ -2472,7 +2470,6 @@
+ 
+ 		break;
+ 	default:
+-		bcdev->replay_icl.valid = false;
+ 		return -EINVAL;
+ 	}
+ 
+@@ -2485,7 +2482,6 @@
+ 
+ 
+ 	rc = write_property_id(bcdev, pst, prop_id, temp);
+-	pong_bat_remember_limit(&bcdev->replay_icl, temp, rc);
+ 	if (rc < 0) {
+ 		pr_err("Failed to set ICL (%u uA) rc=%d\n", temp, rc);
+ 	} else {
+@@ -2597,8 +2593,14 @@
+ 	.property_is_writeable	= usb_psy_prop_is_writeable,
+ };
+ 
++static u32 pong_bat_effective_fcc(struct battery_chg_dev *bcdev)
++{
++	return bcdev->restrict_chg_en ? min_t(u32, bcdev->thermal_fcc_ua,
++			bcdev->restrict_fcc_ua) : bcdev->thermal_fcc_ua;
++}
++
+ static int __battery_psy_set_charge_current(struct battery_chg_dev *bcdev,
+-					u32 fcc_ua)
++					u32 fcc_ua, u32 previous_fcc)
+ {
+ 	int rc;
+ 
+@@ -2609,7 +2611,7 @@
+ 
+ 	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_BATTERY],
+ 				BATT_CHG_CTRL_LIM, fcc_ua);
+-	pong_bat_remember_limit(&bcdev->replay_fcc, fcc_ua, rc);
++	pong_bat_remember_limit(&bcdev->replay_fcc, fcc_ua, rc, previous_fcc);
+ 	if (rc < 0) {
+ 		pr_err("Failed to set FCC %u, rc=%d\n", fcc_ua, rc);
+ 	} else {
+@@ -2623,7 +2625,7 @@
+ 					int val)
+ {
+ 	int rc;
+-	u32 fcc_ua, prev_fcc_ua;
++	u32 fcc_ua, prev_fcc_ua, previous_fcc;
+ 
+ 	if (!bcdev->num_thermal_levels)
+ 		return 0;
+@@ -2642,10 +2644,11 @@
+ 		fcc_ua = bcdev->psy_list[PSY_TYPE_BATTERY].prop[BATT_CHG_CTRL_LIM_MAX]
+ 				- (bcdev->thermal_fcc_step * val);
+ 
++	previous_fcc = pong_bat_effective_fcc(bcdev);
+ 	prev_fcc_ua = bcdev->thermal_fcc_ua;
+ 	bcdev->thermal_fcc_ua = fcc_ua;
+ 
+-	rc = __battery_psy_set_charge_current(bcdev, fcc_ua);
++	rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc);
+ 	if (!rc)
+ 		bcdev->curr_thermal_level = val;
+ 	else
+@@ -2845,21 +2848,17 @@
+ 	mutex_lock(&bcdev->limits_lock);
+ 	if (bcdev->replay_fcc.valid) {
+ 		rc = __battery_psy_set_charge_current(bcdev,
+-				bcdev->replay_fcc.value);
++				bcdev->replay_fcc.value, bcdev->replay_fcc.value);
+ 		if (rc < 0)
+ 			pr_err("Failed to replay FCC (%u uA), rc=%d\n",
+ 				bcdev->replay_fcc.value, rc);
+ 	}
+ 
+-	if (bcdev->replay_icl.valid) {
+-		/* UINT_MAX is the existing release sentinel, not a signed current. */
+-		rc = usb_psy_set_icl_locked(bcdev, USB_INPUT_CURR_LIMIT,
+-				bcdev->replay_icl.value == UINT_MAX ? -1 :
+-				(int)bcdev->replay_icl.value);
+-		if (rc < 0)
+-			pr_err("Failed to replay ICL(%u uA), rc=%d\n",
+-				bcdev->replay_icl.value, rc);
+-	}
++	/* An adapter type is not a USB session identifier. Do not replay a
++	 * historical ICL (especially release/raise requests) across GLINK UP.
++	 * Session-scoped restrictive replay requires a separately qualified
++	 * connection identity and reconnect policy before enabling SET.
++	 */
+ 	mutex_unlock(&bcdev->limits_lock);
+ }
+ #ifndef NT_CHG
+@@ -3249,15 +3248,16 @@
+ 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+ 						battery_class);
+ 	int rc;
+-	u32 fcc_ua, prev_fcc_ua;
++	u32 fcc_ua, prev_fcc_ua, previous_fcc;
+ 
+ 	if (kstrtou32(buf, 0, &fcc_ua) || fcc_ua > bcdev->thermal_fcc_ua)
+ 		return -EINVAL;
+ 
++	previous_fcc = pong_bat_effective_fcc(bcdev);
+ 	prev_fcc_ua = bcdev->restrict_fcc_ua;
+ 	bcdev->restrict_fcc_ua = fcc_ua;
+ 	if (bcdev->restrict_chg_en) {
+-		rc = __battery_psy_set_charge_current(bcdev, fcc_ua);
++		rc = __battery_psy_set_charge_current(bcdev, fcc_ua, previous_fcc);
+ 		if (rc < 0) {
+ 			bcdev->restrict_fcc_ua = prev_fcc_ua;
+ 			return rc;
+@@ -3297,14 +3297,16 @@
+ 						battery_class);
+ 	int rc;
+ 	bool val, prev;
++	u32 previous_fcc;
+ 
+ 	if (kstrtobool(buf, &val))
+ 		return -EINVAL;
+ 
++	previous_fcc = pong_bat_effective_fcc(bcdev);
+ 	prev = bcdev->restrict_chg_en;
+ 	bcdev->restrict_chg_en = val;
+ 	rc = __battery_psy_set_charge_current(bcdev, bcdev->restrict_chg_en ?
+-			bcdev->restrict_fcc_ua : bcdev->thermal_fcc_ua);
++			bcdev->restrict_fcc_ua : bcdev->thermal_fcc_ua, previous_fcc);
+ 	if (rc < 0) {
+ 		bcdev->restrict_chg_en = prev;
+ 		return rc;

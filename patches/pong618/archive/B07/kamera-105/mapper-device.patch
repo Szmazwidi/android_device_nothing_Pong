@@ -1,0 +1,33 @@
+--- a/device.mk
++++ b/device.mk
+@@ -108,6 +108,8 @@
+     frameworks/native/data/etc/android.hardware.camera.raw.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.raw.xml
+ 
+ # This is the HAL vendor tag, not the package name of the camera app.
++# The factory camera allocator uses the old mapper ABI on every Pong kernel.
++$(call soong_config_set_bool,libui,legacy_mapper_lock,true)
+ $(call soong_config_set,camera,package_name,com.nothing.device.package_name)
+ $(call soong_config_set,libcameraservice,ext_lib,//$(LOCAL_PATH):libcameraservice_extension.Pong)
+ ifeq ($(TARGET_PONG_KERNEL),6.18)
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -91,8 +91,6 @@
+         .add_needed('libcodec2_shim.so'),
+     ('vendor/lib64/libqcrilNr.so', 'vendor/lib64/libril-db.so'): blob_fixup()
+         .binary_regex_replace(rb'persist\.vendor\.radio\.poweron_opt', b'persist.vendor.radio.poweron_ign'),
+-    ('vendor/lib64/libntcamallocator.so', 'vendor/lib64/vendor.noth.hardware.camera-service-impl.so'): blob_fixup()
+-        .add_needed('libui_shim.so'),
+     # Keep both Nothing postproc users on the same factory HIDL ABI.
+     # An equal-size SONAME keeps .dynstr and .dynsym in their read-only load.
+     # Based on paulblazer15/device_nothing_Pong@a4400b42, adapted for Pong 6.18.
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -697,7 +697,7 @@
+ vendor/lib64/libmpbase.so|e6b51e2d501f434eea15ecdc275011d1498301ae
+ vendor/lib64/libnanopb.so|352774fdd2ae9e7a8dab36c634dfbde3476e44e3
+ vendor/lib64/libnoteengine.so|ac89a9b7be5348f2e88c821babde458ed4ed71de
+-vendor/lib64/libntcamallocator.so|ac46580c8acc11c421c2a79db704b8e37e99e931|490ef3ae9d1578f023fa219f50df7d60bc4d1a27
++vendor/lib64/libntcamallocator.so|ac46580c8acc11c421c2a79db704b8e37e99e931
+ vendor/lib64/libntcamcommonutils.so|99bf851f568d4aa1285d8720a80940997a51d8e8
+ vendor/lib64/libntcamcore.so|aaac9f01a361ece3378c76c3f87236ae849ed672
+ vendor/lib64/libntcamera2ndk_vendor_v1.so|1f5117372904f32fc37aa9c91c7b6bec84e07c11

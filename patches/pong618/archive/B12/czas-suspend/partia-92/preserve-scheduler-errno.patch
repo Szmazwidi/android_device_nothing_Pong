@@ -1,0 +1,15 @@
+--- a/power-libperfmgr/aidl/PowerSessionManager.cpp
++++ b/power-libperfmgr/aidl/PowerSessionManager.cpp
+@@ -77,8 +77,10 @@
+ 
+     const int ret = syscall(__NR_sched_setattr, tid, &attr, 0);
+     if (ret) {
+-        ALOGW("sched_setattr failed for thread %d, err=%d", tid, errno);
+-        return errno;
++        // The caller uses ESRCH to retire a dead task. Logging may change errno.
++        const int error = errno;
++        ALOGW("sched_setattr failed for thread %d, err=%d", tid, error);
++        return error;
+     }
+     return 0;
+ }

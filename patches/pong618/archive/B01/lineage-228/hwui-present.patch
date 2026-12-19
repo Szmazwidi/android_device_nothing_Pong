@@ -1,0 +1,40 @@
+--- a/libs/hwui/FrameInfo.cpp
++++ b/libs/hwui/FrameInfo.cpp
+@@ -55,6 +55,9 @@
+ 
+ void FrameInfo::importUiThreadInfo(const int64_t* info) {
+     memcpy(mFrameInfo.data(), info, UI_THREAD_FRAME_INFO_SIZE * sizeof(int64_t));
++    // The slot can still contain the previous frame's presentation timestamp.
++    // CanvasContext fills this field several frames after the UI data arrives.
++    set(FrameInfoIndex::DisplayPresentTime) = 0;
+     mSkippedFrameReason.reset();
+ }
+ 
+--- a/libs/hwui/tests/unit/JankTrackerTests.cpp
++++ b/libs/hwui/tests/unit/JankTrackerTests.cpp
+@@ -29,6 +29,25 @@
+     void notify(const FrameInfoBuffer&) override {}
+ };
+ 
++TEST(JankTracker, reusedFrameWaitsForItsOwnPresentTime) {
++    RingBuffer<FrameInfo, 120> frames;
++    FrameInfoBuffer ui{};
++    auto& first = frames.next();
++    first.importUiThreadInfo(ui.data());
++    first.set(FrameInfoIndex::DisplayPresentTime) = 123456789;
++    for (int i = 1; i < 120; i++) {
++        frames.next().importUiThreadInfo(ui.data());
++    }
++    auto& reused = frames.next();
++    ASSERT_EQ(&first, &reused);
++    ui[static_cast<size_t>(FrameInfoIndex::FrameTimelineVsyncId)] = 121;
++    reused.importUiThreadInfo(ui.data());
++    EXPECT_EQ(121, reused.get(FrameInfoIndex::FrameTimelineVsyncId));
++    EXPECT_EQ(0, reused.get(FrameInfoIndex::DisplayPresentTime));
++    reused.set(FrameInfoIndex::DisplayPresentTime) = 223456789;
++    EXPECT_EQ(223456789, reused.get(FrameInfoIndex::DisplayPresentTime));
++}
++
+ TEST(JankTracker, noJank) {
+     std::mutex mutex;
+     ProfileDataContainer container(mutex);

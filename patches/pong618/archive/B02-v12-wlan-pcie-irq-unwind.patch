@@ -1,0 +1,116 @@
+Subject: [PATCH] wlan: hif: Unwind only requested PCIe MSI interrupts
+
+Record the result of each actual CE registration during PCIe setup.
+A CE can be skipped or share its vector with another CE, and its MSI
+index comes from the platform table. On partial setup failure, free
+the registered pairs in reverse order. Release the wake IRQ using
+the same HIF context that was passed during registration.
+
+Keep the single CE callback signature and normal suspend path intact.
+
+---
+--- a/qca-wifi-host-cmn/hif/src/pcie/if_pci.c
++++ b/qca-wifi-host-cmn/hif/src/pcie/if_pci.c
+@@ -2854,7 +2854,8 @@
+ 	enable_irq(hif_ce_msi_map_ce_to_irq(hif_sc, ce_id));
+ }
+ 
+-int hif_ce_msi_configure_irq_by_ceid(struct hif_softc *scn, int ce_id)
++static int hif_ce_msi_request_irq(struct hif_softc *scn, int ce_id,
++				  int *requested)
+ {
+ 	int ret = 0;
+ 	int irq;
+@@ -2867,7 +2868,7 @@
+ 	struct hif_pci_softc *pci_sc = HIF_GET_PCI_SOFTC(scn);
+ 	int pci_slot;
+ 
+-	if (ce_id >= CE_COUNT_MAX)
++	if (ce_id < 0 || ce_id >= CE_COUNT_MAX)
+ 		return -EINVAL;
+ 
+ 	/* do ce irq assignments */
+@@ -2908,19 +2909,30 @@
+ 	if (ret)
+ 		return -EINVAL;
+ 
++	if (requested)
++		requested[ce_id] = irq;
+ skip:
+ 	return ret;
+ }
+ 
++int hif_ce_msi_configure_irq_by_ceid(struct hif_softc *scn, int ce_id)
++{
++	return hif_ce_msi_request_irq(scn, ce_id, NULL);
++}
++
+ static int hif_ce_msi_configure_irq(struct hif_softc *scn)
+ {
+ 	int ret;
+-	int ce_id, irq;
++	int ce_id;
++	int requested[CE_COUNT_MAX] = { [0 ... CE_COUNT_MAX - 1] = -1 };
+ 	uint32_t msi_data_start;
+ 	uint32_t msi_data_count;
+ 	uint32_t msi_irq_start;
+ 	struct HIF_CE_state *ce_sc = HIF_GET_CE_STATE(scn);
+ 	struct CE_attr *host_ce_conf = ce_sc->host_ce_config;
++
++	if (scn->ce_count > CE_COUNT_MAX)
++		return -EINVAL;
+ 
+ 	if (!scn->disable_wake_irq) {
+ 		/* do wake irq assignment */
+@@ -2939,8 +2951,11 @@
+ 				       hif_wake_interrupt_handler,
+ 				       IRQF_NO_SUSPEND, "wlan_wake_irq", scn);
+ 
+-		if (ret)
++		if (ret) {
++			scn->wake_irq = 0;
++			scn->wake_irq_type = HIF_PM_INVALID_WAKE;
+ 			return ret;
++		}
+ 	}
+ 
+ 	/* do ce irq assignments */
+@@ -2970,7 +2985,7 @@
+ 		if (host_ce_conf[ce_id].flags & CE_ATTR_INIT_ON_DEMAND)
+ 			continue;
+ 
+-		ret = hif_ce_msi_configure_irq_by_ceid(scn, ce_id);
++		ret = hif_ce_msi_request_irq(scn, ce_id, requested);
+ 		if (ret)
+ 			goto free_irq;
+ 	}
+@@ -2978,21 +2993,20 @@
+ 	return ret;
+ 
+ free_irq:
+-	/* the request_irq for the last ce_id failed so skip it. */
+-	while (ce_id > 0 && ce_id < scn->ce_count) {
+-		unsigned int msi_data;
+-
++	/* Shared vectors need the exact IRQ and cookie from each request. */
++	while (ce_id > 0) {
+ 		ce_id--;
+-		msi_data = (ce_id % msi_data_count) + msi_irq_start;
+-		irq = pld_get_msi_irq(scn->qdf_dev->dev, msi_data);
+-		pfrm_free_irq(scn->qdf_dev->dev,
+-			      irq, &ce_sc->tasklets[ce_id]);
++		if (requested[ce_id] < 0)
++			continue;
++
++		pfrm_free_irq(scn->qdf_dev->dev, requested[ce_id],
++			      &ce_sc->tasklets[ce_id]);
+ 	}
+ 
+ free_wake_irq:
+ 	if (!scn->disable_wake_irq) {
+ 		pfrm_free_irq(scn->qdf_dev->dev,
+-			      scn->wake_irq, scn->qdf_dev->dev);
++			      scn->wake_irq, scn);
+ 		scn->wake_irq = 0;
+ 		scn->wake_irq_type = HIF_PM_INVALID_WAKE;
+ 	}

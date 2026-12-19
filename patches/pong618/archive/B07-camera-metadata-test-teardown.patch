@@ -1,0 +1,31 @@
+diff --git a/camera/tests/camera_metadata_tests.cpp b/camera/tests/camera_metadata_tests.cpp
+index a99ccc6..5c846fa 100644
+--- a/camera/tests/camera_metadata_tests.cpp
++++ b/camera/tests/camera_metadata_tests.cpp
+@@ -104,6 +104,8 @@ TEST(camera_metadata, allocate_nothing) {
+     EXPECT_EQ((size_t)0, get_camera_metadata_entry_capacity(m));
+     EXPECT_EQ((size_t)0, get_camera_metadata_data_count(m));
+     EXPECT_EQ((size_t)0, get_camera_metadata_data_capacity(m));
++
++    FINISH_USING_CAMERA_METADATA(m);
+ }
+ 
+ TEST(camera_metadata, place_normal) {
+@@ -1230,6 +1232,8 @@ TEST(camera_metadata, delete_metadata) {
+         exposureTimeFound += *e2.data.i64;
+     }
+     EXPECT_EQ(exposureTimeExpected, exposureTimeFound);
++
++    FINISH_USING_CAMERA_METADATA(m);
+ }
+ 
+ TEST(camera_metadata, update_metadata) {
+@@ -1700,6 +1704,8 @@ TEST(camera_metadata, update_metadata) {
+     }
+     EXPECT_EQ(exposureTimeExpected, exposureTimeFound);
+ 
++    FINISH_USING_CAMERA_METADATA(m);
++    FINISH_USING_CAMERA_METADATA(m2);
+ }
+ 
+ TEST(camera_metadata, memcpy) {

@@ -1,0 +1,18 @@
+diff --git a/ravenwood/texts/ravenwood-framework-policies.txt b/ravenwood/texts/ravenwood-framework-policies.txt
+--- a/ravenwood/texts/ravenwood-framework-policies.txt
++++ b/ravenwood/texts/ravenwood-framework-policies.txt
+@@ -11,6 +11,14 @@
+ # DerpFest Typeface calls FontController during Ravenwood font initialization.
+ class com.android.internal.util.android.FontController keepclass  # no-pta
+ class com.android.internal.util.android.FontController$TypefaceFactory keepclass  # no-pta
++
++# No device property overrides in the Ravenwood host JVM.
++class com.android.internal.util.PropImitationHooks
++    method setProps (Landroid/content/Context;)V ignore  # no-pta
++class com.android.internal.util.PerAppsPropsUtils
++    method setProps (Landroid/content/Context;)V ignore  # no-pta
++class com.android.internal.util.AdvancedAppSpoofUtils
++    method setProps (Landroid/content/Context;)V ignore  # no-pta
+ 
+ # StatsD auto-generated
+ class com.android.internal.util.FrameworkStatsLog keepclass  # no-pta

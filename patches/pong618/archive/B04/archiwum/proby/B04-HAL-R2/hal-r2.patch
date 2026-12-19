@@ -1,0 +1,123 @@
+--- a/aidl/display/ltpo/LtpoControl.cpp
++++ b/aidl/display/ltpo/LtpoControl.cpp
+@@ -11,11 +11,12 @@
+ #include <fcntl.h>
+ #include <cerrno>
+ #include <cstring>
++#include <cstdio>
+ 
+ namespace aidl::custom::hardware::display::ltpo {
+ 
+ LtpoControl::LtpoControl() {
+-    mSfmFd = open(kSysfsPath, O_WRONLY);
++    mSfmFd = open(kSysfsPath, O_WRONLY | O_CLOEXEC);
+     if (mSfmFd < 0) {
+         LOG(ERROR) << "ltpo-hal: cannot open " << kSysfsPath << ": " << strerror(errno);
+         return;
+@@ -31,16 +32,31 @@
+     }
+ }
+ 
+-bool LtpoControl::writeSfm(int index) {
+-    if (mSfmFd < 0) return false;
++int LtpoControl::writeSfm(int index) {
++    if (mSfmFd < 0) return ENODEV;
+     char buf[16];
+-    int len = snprintf(buf, sizeof(buf), "%d", index);
+-    if (pwrite(mSfmFd, buf, len, 0) < 0) {
+-        if (errno != EBUSY)
+-            LOG(ERROR) << "ltpo-hal: write SFM " << index << ": " << strerror(errno);
+-        return false;
++    const int len = snprintf(buf, sizeof(buf), "%d", index);
++    if (len <= 0 || static_cast<size_t>(len) >= sizeof(buf)) return EINVAL;
++    const ssize_t written = pwrite(mSfmFd, buf, len, 0);
++    const int err = written < 0 ? errno : (written == len ? 0 : EIO);
++    if (err) {
++        LOG(WARNING) << "ltpo-hal: SFM index=" << index << " errno=" << err;
+     }
+-    return true;
++    return err;
++}
++
++// A successful write acknowledges the request, not the physical cadence.
++// A failed/short write may have partially changed the hardware. Never report
++// the previous cached rate as known, and never retry inside this transaction.
++ndk::ScopedAStatus LtpoControl::applyStep(int hz, int index, int32_t* applied) {
++    const int err = writeSfm(index);
++    if (err) {
++        mCurrentHz = 0;
++        return ndk::ScopedAStatus::fromServiceSpecificError(err);
++    }
++    mCurrentHz = hz;
++    *applied = hz;
++    return ndk::ScopedAStatus::ok();
+ }
+ 
+ bool LtpoControl::isVrrMode() const {
+@@ -51,9 +67,11 @@
+     std::lock_guard<std::mutex> lock(mLock);
+     mEnabled = enabled;
+     if (!enabled) {
+-        if (writeSfm(kSteps[5].sfmIndex))  // 120Hz (disable)
+-            mCurrentHz = 120;
++        int32_t applied = 0;
++        return applyStep(120, kSteps[5].sfmIndex, &applied);
+     }
++    // External panel state may have changed while disabled.
++    mCurrentHz = 0;
+     LOG(INFO) << "ltpo-hal: " << (enabled ? "enabled" : "disabled");
+     return ndk::ScopedAStatus::ok();
+ }
+@@ -69,13 +87,17 @@
+ }
+ 
+ ndk::ScopedAStatus LtpoControl::getCurrentHz(int32_t* _aidl_return) {
+-    *_aidl_return = mCurrentHz;
++    const int hz = mCurrentHz.load();
++    if (!hz) return ndk::ScopedAStatus::fromServiceSpecificError(EAGAIN);
++    *_aidl_return = hz;
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+ ndk::ScopedAStatus LtpoControl::setTargetHz(int32_t targetHz, int32_t* _aidl_return) {
+     std::lock_guard<std::mutex> lock(mLock);
+     if (!mEnabled) {
++        if (mCurrentHz.load() != 120)
++            return ndk::ScopedAStatus::fromServiceSpecificError(EAGAIN);
+         *_aidl_return = 120;
+         return ndk::ScopedAStatus::ok();
+     }
+@@ -105,10 +127,8 @@
+         }
+     }
+ 
+-    if (mCurrentHz != bestHz) {
+-        if (writeSfm(bestSfm))
+-            mCurrentHz = bestHz;
+-    }
++    if (mCurrentHz != bestHz)
++        return applyStep(bestHz, bestSfm, _aidl_return);
+ 
+     *_aidl_return = bestHz;
+     return ndk::ScopedAStatus::ok();
+--- a/aidl/display/ltpo/LtpoControl.h
++++ b/aidl/display/ltpo/LtpoControl.h
+@@ -45,7 +45,8 @@
+         {120, 16},   // 120Hz (disable SFM)
+     };
+ 
+-    bool writeSfm(int index);
++    int writeSfm(int index);
++    ndk::ScopedAStatus applyStep(int hz, int index, int32_t* applied);
+     bool isVrrMode() const;
+ 
+     using Clock = std::chrono::steady_clock;
+@@ -53,7 +54,7 @@
+ 
+     int mSfmFd = -1;
+     std::atomic<bool> mEnabled{false};
+-    std::atomic<int> mCurrentHz{120};
++    std::atomic<int> mCurrentHz{0};  // last acknowledged nominal rate; 0 = unknown
+     Clock::time_point mBoostUntil{};
+     std::mutex mLock;
+ };

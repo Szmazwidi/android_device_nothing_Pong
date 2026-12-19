@@ -1,0 +1,277 @@
+--- a/msm/dsi/dsi_display.c
++++ b/msm/dsi/dsi_display.c
+@@ -11,6 +11,7 @@
+ #include <linux/version.h>
+ #include <linux/ktime.h>
+ #include <linux/moduleparam.h>
++#include <linux/printk.h>
+ 
+ #include "msm_drv.h"
+ #include "sde_connector.h"
+@@ -63,6 +64,21 @@
+ static bool pong_ltpo_trial;
+ module_param(pong_ltpo_trial, bool, 0444);
+ MODULE_PARM_DESC(pong_ltpo_trial, "Opt in to experimental Pong SFM at module load (default off)");
++
++/* Diagnostic output is enabled only with the existing experimental opt-in. */
++#define PONG_SFM_DIAG(...) do { \
++	if (pong_ltpo_trial) \
++		pr_info_ratelimited(__VA_ARGS__); \
++} while (0)
++
++/* B04 diagnostic: retain original predicate and short-circuit order. */
++static bool dsi_sfm_diag_guard(bool blocked, const char *op, const char *reason)
++{
++	if (blocked)
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=%s guard=%s rc=%d\n",
++				    op, reason, -EBUSY);
++	return blocked;
++}
+ 
+ static void dsi_display_panel_id_notification(struct dsi_display *display);
+ extern int finger_hbm_flag;
+@@ -1141,8 +1157,10 @@
+ 	flags = DSI_CTRL_CMD_READ;
+ 
+ 	clk_rc = dsi_display_clk_ctrl(display->dsi_clk_handle, DSI_ALL_CLKS, DSI_CLK_ON);
+-	if (strict && clk_rc)
++	if (strict && clk_rc) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=rx stage=clock_on rc=%d\n", clk_rc);
+ 		return clk_rc < 0 ? clk_rc : -EIO;
++	}
+ 	dsi_display_toggle_error_interrupt_status(display, false);
+ 	cmd->ctrl_flags = flags;
+ 	dsi_display_set_cmd_tx_ctrl_flags(display, cmd);
+@@ -1161,14 +1179,20 @@
+ 	if (rc <= 0)
+ 		DSI_ERR("rx cmd transfer failed rc = %d\n", rc);
+ 	cleanup_rc = dsi_ctrl_transfer_unprepare(m_ctrl->ctrl, cmd->ctrl_flags);
+-	if (strict && rc >= 0 && cleanup_rc)
++	if (strict && rc >= 0 && cleanup_rc) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=rx stage=unprepare rx_rc=%d rc=%d\n",
++				    rc, cleanup_rc);
+ 		rc = cleanup_rc < 0 ? cleanup_rc : -EIO;
++	}
+ 
+ enable_error_interrupts:
+ 	dsi_display_toggle_error_interrupt_status(display, true);
+ 	clk_rc = dsi_display_clk_ctrl(display->dsi_clk_handle, DSI_ALL_CLKS, DSI_CLK_OFF);
+-	if (strict && rc >= 0 && clk_rc)
++	if (strict && rc >= 0 && clk_rc) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=rx stage=clock_off rx_rc=%d rc=%d\n",
++				    rc, clk_rc);
+ 		rc = clk_rc < 0 ? clk_rc : -EIO;
++	}
+ 	return rc;
+ }
+ 
+@@ -1234,10 +1258,12 @@
+ 		goto unlock_display;
+ 	}
+ 	dsi_panel_acquire_panel_lock(panel);
+-	if (msm_sfm_commit_inflight() ||
+-	    !panel->panel_initialized || !READ_ONCE(display->enabled) ||
+-	    panel->power_mode != SDE_MODE_DPMS_ON || !panel->cur_mode ||
+-	    atomic_read(&panel->esd_recovery_pending)) {
++	if (dsi_sfm_diag_guard(msm_sfm_commit_inflight(), "readback", "COMMIT_INFLIGHT") ||
++	    dsi_sfm_diag_guard(!panel->panel_initialized, "readback", "PANEL_UNINITIALIZED") ||
++	    dsi_sfm_diag_guard(!READ_ONCE(display->enabled), "readback", "DISPLAY_DISABLED") ||
++	    dsi_sfm_diag_guard(panel->power_mode != SDE_MODE_DPMS_ON, "readback", "POWER_NOT_ON") ||
++	    dsi_sfm_diag_guard(!panel->cur_mode, "readback", "NO_MODE") ||
++	    dsi_sfm_diag_guard(atomic_read(&panel->esd_recovery_pending), "readback", "ESD_PENDING")) {
+ 		rc = -EBUSY;
+ 		goto unlock_panel;
+ 	}
+@@ -1252,6 +1278,8 @@
+ 		goto unlock_panel;
+ 	}
+ 	rc = dsi_display_cmd_rx_locked(display, &cmds[0], true);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=readback reg=2f rx_rc=%d expected=1 value=%02x\n",
++			    rc, (unsigned int)first);
+ 	if (rc != 1) {
+ 		if (rc >= 0)
+ 			rc = -EIO;
+@@ -1259,13 +1287,16 @@
+ 	}
+ 	if (first == 0x30) {
+ 		rc = dsi_display_cmd_rx_locked(display, &cmds[1], true);
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=readback reg=6d rx_rc=%d expected=2 value=%02x,%02x\n",
++				    rc, (unsigned int)second[0], (unsigned int)second[1]);
+ 		if (rc != 2) {
+ 			if (rc >= 0)
+ 				rc = -EIO;
+ 			goto unlock_panel;
+ 		}
+ 	}
+-	if (atomic_read(&panel->esd_recovery_pending)) {
++	if (dsi_sfm_diag_guard(atomic_read(&panel->esd_recovery_pending),
++			       "readback", "ESD_AFTER_RX")) {
+ 		rc = -EBUSY;
+ 		goto unlock_panel;
+ 	}
+@@ -1276,6 +1307,7 @@
+ 	dsi_panel_release_panel_lock(panel);
+ unlock_display:
+ 	mutex_unlock(&display->display_lock);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=readback final_rc=%d\n", rc);
+ 	return rc;
+ }
+ 
+@@ -3746,9 +3778,10 @@
+ 
+ 	if (!nt_is_panel_detected(panel))
+ 		return -ENODEV;
+-	if (!panel->panel_initialized || !panel->cur_mode ||
+-	    panel->power_mode != SDE_MODE_DPMS_ON ||
+-	    atomic_read(&panel->esd_recovery_pending))
++	if (dsi_sfm_diag_guard(!panel->panel_initialized, "host_ready", "PANEL_UNINITIALIZED") ||
++	    dsi_sfm_diag_guard(!panel->cur_mode, "host_ready", "NO_MODE") ||
++	    dsi_sfm_diag_guard(panel->power_mode != SDE_MODE_DPMS_ON, "host_ready", "POWER_NOT_ON") ||
++	    dsi_sfm_diag_guard(atomic_read(&panel->esd_recovery_pending), "host_ready", "ESD_PENDING"))
+ 		return -EBUSY;
+ 	/* Lifecycle callbacks do not all own vm_res_lock. Restrict the trial
+ 	 * to non-VM, single-controller, non-secure command-mode panels. */
+@@ -3812,7 +3845,8 @@
+ 	rc = dsi_sfm_host_ready_locked(display);
+ 	if (rc)
+ 		return rc;
+-	if (panel->cur_mode->timing.refresh_rate != 120)
++	if (dsi_sfm_diag_guard(panel->cur_mode->timing.refresh_rate != 120,
++			       "trial_read", "BASE_NOT_120"))
+ 		return -EBUSY;
+ 	rc = dsi_sfm_pack_one(panel, DSI_CMD_GET_REG2F,
+ 			COMMAND_LENGTH_GET_VALUE, wire, 9);
+@@ -3829,6 +3863,8 @@
+ 	if (rc)
+ 		return rc;
+ 	rc = dsi_display_cmd_rx_locked(display, &cmds[0], true);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=trial_read reg=2f rx_rc=%d expected=1 value=%02x\n",
++			    rc, (unsigned int)reg2f);
+ 	if (rc != 1)
+ 		return rc < 0 ? rc : -EIO;
+ 	if (reg2f == 0x00)
+@@ -3836,6 +3872,8 @@
+ 	if (reg2f != 0x30)
+ 		return -EIO;
+ 	rc = dsi_display_cmd_rx_locked(display, &cmds[1], true);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=trial_read reg=6d rx_rc=%d expected=2 value=%02x,%02x\n",
++			    rc, (unsigned int)reg6d[0], (unsigned int)reg6d[1]);
+ 	if (rc != 2)
+ 		return rc < 0 ? rc : -EIO;
+ 	if (atomic_read(&panel->esd_recovery_pending))
+@@ -3850,6 +3888,8 @@
+ 
+ 	for (i = 0; i < n; i++) {
+ 		rc = dsi_host_transfer_sub_internal(&display->host, &cmds[i], true);
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=tx step=%d/%d rc=%d\n",
++				    i + 1, n, rc);
+ 		if (rc)
+ 			return rc < 0 ? rc : -EIO;
+ 		if (cmds[i].post_wait_ms)
+@@ -3949,8 +3989,10 @@
+ 		return;
+ 	dsi_panel_acquire_panel_lock(panel);
+ 	panel->sfm_trial_ready = false;
+-	if (!panel->sfm_full_enable_ok)
++	if (!panel->sfm_full_enable_ok) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=rearm guard=FULL_ENABLE_NOT_SEEN\n");
+ 		goto unlock;
++	}
+ 	panel->sfm_full_enable_ok = false;
+ 	if (panel->sfm_trial_dirty)
+ 		rc = dsi_sfm_restore_locked(display);
+@@ -3962,6 +4004,8 @@
+ 	if (rc)
+ 		DSI_ERR("SFM restore after enable failed: %d\n", rc);
+ unlock:
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=rearm ready=%d dirty=%d rc=%d\n",
++			    panel->sfm_trial_ready, panel->sfm_trial_dirty, rc);
+ 	dsi_panel_release_panel_lock(panel);
+ }
+ 
+@@ -4001,35 +4045,47 @@
+ 	}
+ 	dsi_panel_acquire_panel_lock(panel);
+ 	rc = dsi_sfm_host_ready_locked(display);
+-	if (rc)
++	if (rc) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=host_ready rc=%d\n", rc);
+ 		goto unlock_panel;
++	}
+ 	/* Commit registration precedes state swap on the active MSM path.
+ 	 * prepare_commit takes display_lock as a barrier before hardware work.
+ 	 */
+-	if (msm_sfm_commit_inflight()) {
++	if (dsi_sfm_diag_guard(msm_sfm_commit_inflight(),
++			       "transfer", "COMMIT_INFLIGHT")) {
+ 		rc = -EBUSY;
+ 		goto unlock_panel;
+ 	}
+ 	if (index == 16) {
+ 		rc = dsi_sfm_restore_locked(display);
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=explicit_restore rc=%d\n", rc);
+ 		goto unlock_panel;
+ 	}
+-	if (!READ_ONCE(display->enabled) || !panel->sfm_trial_ready ||
+-	    panel->sfm_trial_dirty || panel->cur_mode->timing.refresh_rate != 120 ||
+-	    READ_ONCE(display->poms_pending) || READ_ONCE(display->queue_cmd_waits) ||
+-	    atomic_read(&display->clkrate_change_pending) ||
+-	    READ_ONCE(finger_hbm_flag) || READ_ONCE(panel_hbm_flag) ||
+-	    READ_ONCE(panel->fod_ui) || READ_ONCE(panel->force_fod_ui) ||
+-	    (panel->bl_config.bl_hbm_level &&
+-	     panel->bl_config.bl_level >= panel->bl_config.bl_hbm_level)) {
++	if (dsi_sfm_diag_guard(!READ_ONCE(display->enabled), "transfer", "DISPLAY_DISABLED") ||
++	    dsi_sfm_diag_guard(!panel->sfm_trial_ready, "transfer", "TRIAL_NOT_READY") ||
++	    dsi_sfm_diag_guard(panel->sfm_trial_dirty, "transfer", "TRIAL_DIRTY") ||
++	    dsi_sfm_diag_guard(panel->cur_mode->timing.refresh_rate != 120, "transfer", "BASE_NOT_120") ||
++	    dsi_sfm_diag_guard(READ_ONCE(display->poms_pending), "transfer", "POMS_PENDING") ||
++	    dsi_sfm_diag_guard(READ_ONCE(display->queue_cmd_waits), "transfer", "QUEUE_CMD_WAITS") ||
++	    dsi_sfm_diag_guard(atomic_read(&display->clkrate_change_pending), "transfer", "CLOCK_CHANGE_PENDING") ||
++	    dsi_sfm_diag_guard(READ_ONCE(finger_hbm_flag), "transfer", "FINGER_HBM") ||
++	    dsi_sfm_diag_guard(READ_ONCE(panel_hbm_flag), "transfer", "PANEL_HBM") ||
++	    dsi_sfm_diag_guard(READ_ONCE(panel->fod_ui), "transfer", "FOD_UI") ||
++	    dsi_sfm_diag_guard(READ_ONCE(panel->force_fod_ui), "transfer", "FORCE_FOD_UI") ||
++	    dsi_sfm_diag_guard(panel->bl_config.bl_hbm_level &&
++			       panel->bl_config.bl_level >= panel->bl_config.bl_hbm_level, "transfer", "HBM_BRIGHTNESS")) {
+ 		rc = -EBUSY;
+ 		goto unlock_panel;
+ 	}
+ 	/* Validate the escape command and readback before the first write. */
+ 	rc = dsi_sfm_native_cmd_locked(panel, restore_wire, restore);
+-	if (rc)
++	if (rc) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=validate_restore rc=%d\n", rc);
+ 		goto unlock_panel;
++	}
+ 	rc = dsi_sfm_trial_read_locked(display);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=pre_read result=%d expected=16\n", rc);
+ 	if (rc != 16) {
+ 		rc = rc < 0 ? rc : -EBUSY;
+ 		goto unlock_panel;
+@@ -4038,7 +4094,9 @@
+ 	rc = dsi_sfm_send_locked(display, cmds, n);
+ 	if (!rc) {
+ 		rc = dsi_sfm_trial_read_locked(display);
+-		if (rc == 8 && !msm_sfm_commit_inflight()) {
++		PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=post_read result=%d expected=8\n", rc);
++		if (rc == 8 && !dsi_sfm_diag_guard(msm_sfm_commit_inflight(),
++						   "transfer", "COMMIT_AFTER_TX")) {
+ 			rc = 0;
+ 			goto unlock_panel;
+ 		}
+@@ -4047,12 +4105,15 @@
+ 	/* Preserve the original failure even if immediate restoration succeeds. */
+ 	panel->sfm_trial_ready = false;
+ 	restore_rc = dsi_sfm_restore_locked(display);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer stage=restore original_rc=%d restore_rc=%d\n",
++			    rc, restore_rc);
+ 	if (restore_rc)
+ 		DSI_ERR("SFM partial TX restore failed: %d\n", restore_rc);
+ unlock_panel:
+ 	dsi_panel_release_panel_lock(panel);
+ unlock_display:
+ 	mutex_unlock(&display->display_lock);
++	PONG_SFM_DIAG("PONG_SFM_DIAG op=transfer index=%d final_rc=%d\n", index, rc);
+ 	return rc;
+ }
+ 

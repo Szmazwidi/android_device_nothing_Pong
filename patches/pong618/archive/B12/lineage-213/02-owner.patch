@@ -1,0 +1,17 @@
+Subject: [PATCH] Pong: keep one writer for the top-app minimum
+
+Adapted from Ghosuto 8095077abe0fb897766d7a8fc234f6783404c527.
+Preserve the measured 0% baseline from 201. Leave RT and other groups unchanged.
+Local adaptation by Szmazwidi and Codex.
+
+--- a/init/init.nt.rc
++++ b/init/init.nt.rc
+@@ -84,7 +84,7 @@
+     setprop kernel.sched_util_clamp_min_rt_default 128
+     write /proc/sys/kernel/sched_util_clamp_min_rt_default 128
+ 
+-    write /dev/cpuctl/top-app/cpu.uclamp.min 15
++    # Power HAL owns the top-app minimum, including its idle value.
+     write /dev/cpuctl/background/cpu.uclamp.max 80
+     write /dev/cpuctl/system-background/cpu.uclamp.max 40
+     write /dev/cpuctl/nnapi-hal/cpu.uclamp.min 2

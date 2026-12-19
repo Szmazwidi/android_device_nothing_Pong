@@ -1,0 +1,51 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+--- a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+@@ -56,6 +56,13 @@
+         return sizes != null && Arrays.asList(sizes).contains(output);
+     }
+ 
++    // Only the already selected, enumerated Pong ultra-wide. Main also reports
++    // 8160x6144 as a JPEG size, so a size match alone cannot identify JN1.
++    private static boolean hasUltraWideFocalLength(float[] focalLengths) {
++        return focalLengths != null && focalLengths.length == 1
++                && Math.abs(focalLengths[0] - 2.15f) <= 0.01f;
++    }
++
+     public static Size supported(String id, CameraCharacteristics c) {
+         if (Build.VERSION.SDK_INT < 31 || !"Pong".equalsIgnoreCase(Build.DEVICE)) return null;
+         final Size size;
+@@ -66,6 +73,15 @@
+         } else if ("1".equals(id)) {
+             size = new Size(6560, 4928);
+             facing = CameraCharacteristics.LENS_FACING_FRONT;
++        } else if ("2".equals(id) && hasUltraWideFocalLength(
++                c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))) {
++            // Require every additional field used below before offering this new lens.
++            List<CaptureResult.Key<?>> results = c.getAvailableCaptureResultKeys();
++            if (results == null || !results.contains(CaptureResult.SENSOR_TIMESTAMP)
++                    || !results.contains(CaptureResult.SENSOR_PIXEL_MODE)
++                    || !results.contains(CaptureResult.CONTROL_ZOOM_RATIO)) return null;
++            size = new Size(8160, 6144);
++            facing = CameraCharacteristics.LENS_FACING_BACK;
+         } else return null;
+         if (!Integer.valueOf(facing).equals(c.get(CameraCharacteristics.LENS_FACING))) return null;
+         Rect active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE_MAXIMUM_RESOLUTION);
+@@ -78,6 +94,8 @@
+                 || !keys.contains(CaptureRequest.SENSOR_PIXEL_MODE)
+                 || !keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO)
+                 || !keys.contains(CaptureRequest.JPEG_ORIENTATION)
++                || ("2".equals(id) && (!keys.contains(CaptureRequest.FLASH_MODE)
++                    || !keys.contains(CaptureRequest.JPEG_QUALITY)))
+                 || !(contains(map.getOutputSizes(ImageFormat.JPEG), size)
+                     || contains(map.getHighResolutionOutputSizes(ImageFormat.JPEG), size))) return null;
+         return size;
+@@ -103,6 +121,8 @@
+     public static Result capture(CameraManager manager, String id, int rotation, Runnable started)
+             throws Exception {
+         if (Looper.myLooper() == Looper.getMainLooper()) throw new IllegalStateException("Main thread");
++        if ("2".equals(id) && !Arrays.asList(manager.getCameraIdList()).contains(id))
++            throw new IllegalArgumentException("Selected ultra-wide camera is no longer available");
+         CameraCharacteristics c = manager.getCameraCharacteristics(id);
+         Size size = supported(id, c);
+         Integer sensor = c.get(CameraCharacteristics.SENSOR_ORIENTATION);

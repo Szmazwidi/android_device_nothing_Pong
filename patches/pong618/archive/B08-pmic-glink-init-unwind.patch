@@ -1,0 +1,15 @@
+--- a/drivers/soc/qcom/qti_pmic_glink.c
++++ b/drivers/soc/qcom/qti_pmic_glink.c
+@@ -765,7 +765,11 @@
+ 	if (rc < 0)
+ 		return rc;
+ 
+-	return register_rpmsg_driver(&pmic_glink_rpmsg_driver);
++	rc = register_rpmsg_driver(&pmic_glink_rpmsg_driver);
++	if (rc)
++		platform_driver_unregister(&pmic_glink_driver);
++
++	return rc;
+ }
+ module_init(pmic_glink_init);
+ 

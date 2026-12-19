@@ -1,0 +1,127 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -547,20 +547,6 @@
+             replay = 1
+         )
+ 
+-    @Suppress("MissingPermission")
+-    val location = locationManager.locationFlow(
+-        LocationRequestCompat.Builder(1000)
+-            .setMinUpdateDistanceMeters(1f)
+-            .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
+-            .build()
+-    )
+-        .flowOn(Dispatchers.IO)
+-        .stateIn(
+-            viewModelScope,
+-            started = SharingStarted.WhileSubscribed(),
+-            initialValue = null
+-        )
+-
+     val saveLocation = combine(
+         preferencesRepository.saveLocation,
+         inSingleCaptureMode,
+@@ -574,8 +560,39 @@
+         .stateIn(
+             scope = viewModelScope,
+             started = SharingStarted.Eagerly,
+-            initialValue = preferencesRepository.saveLocation,
+-        )
++            initialValue = if (inSingleCaptureMode.value) false else preferencesRepository.saveLocation.value,
++        )
++
++    // Permission alone does not opt a capture into location tagging.
++    @OptIn(ExperimentalCoroutinesApi::class)
++    @Suppress("MissingPermission")
++    val location = saveLocation.flatMapLatest { enabled ->
++        if (enabled == true) {
++            locationManager.locationFlow(
++                LocationRequestCompat.Builder(1000)
++                    .setMinUpdateDistanceMeters(1f)
++                    .setQuality(LocationRequestCompat.QUALITY_BALANCED_POWER_ACCURACY)
++                    .build()
++            )
++        } else {
++            flowOf(null)
++        }
++    }
++        .flowOn(Dispatchers.IO)
++        .stateIn(
++            viewModelScope,
++            started = SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
++            initialValue = null
++        )
++
++    // Read the preference and grants again. A cached fix or a delayed shutter
++    // must not outlive the user's decision to turn off location tagging.
++    private fun captureLocation() = when {
++        inSingleCaptureMode.value || preferencesRepository.saveLocation.value != true -> null
++        !applicationContext.permissionGranted(android.Manifest.permission.ACCESS_COARSE_LOCATION) -> null
++        !applicationContext.permissionGranted(android.Manifest.permission.ACCESS_FINE_LOCATION) -> null
++        else -> location.value
++    }
+ 
+     private val batteryIntent = applicationContext.broadcastReceiverFlow(
+         IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+@@ -1079,7 +1096,7 @@
+     /** Publish only after writing the complete JPEG and applying the user's EXIF preferences. */
+     suspend fun saveMaximumJpeg(jpeg: ByteArray, id: String): Uri {
+         val mirror = id == "1" && preferencesRepository.photoFfcMirror.value
+-        val gps = location.value.takeIf { saveLocation.value == true }
++        val gps = captureLocation()
+         val uri = withContext(Dispatchers.IO) {
+             StorageUtils.saveMaximumJpeg(applicationContext.contentResolver, jpeg, mirror, gps)
+         }
+@@ -1122,12 +1139,11 @@
+ 
+         // Create output options object which contains file + metadata
+         val timestamp = System.currentTimeMillis()
++        val gps = captureLocation()
+         val outputOptions = StorageUtils.getPhotoMediaStoreOutputOptions(
+             applicationContext.contentResolver,
+             ImageCapture.Metadata().apply {
+-                if (!inSingleCaptureMode.value) {
+-                    location = this@CameraViewModel.location.value
+-                }
++                location = gps
+                 if (cameraFacing.value == CameraFacing.FRONT) {
+                     isReversedHorizontal = preferencesRepository.photoFfcMirror.value
+                 }
+@@ -1191,9 +1207,7 @@
+                 val rawOutputOptions = StorageUtils.getPhotoMediaStoreOutputOptions(
+                     applicationContext.contentResolver,
+                     ImageCapture.Metadata().apply {
+-                        if (!inSingleCaptureMode.value) {
+-                            location = this@CameraViewModel.location.value
+-                        }
++                        location = gps
+                         if (cameraFacing.value == CameraFacing.FRONT) {
+                             isReversedHorizontal = preferencesRepository.photoFfcMirror.value
+                         }
+@@ -1239,13 +1253,6 @@
+ 
+         // Update duration text
+         videoRecordingDuration.value = 0L
+-
+-        // Create output options object which contains file + metadata
+-        val outputOptions = StorageUtils.getVideoMediaStoreOutputOptions(
+-            applicationContext.contentResolver,
+-            System.currentTimeMillis(),
+-            location.value.takeUnless { inSingleCaptureMode.value }
+-        )
+ 
+         // Prime the high-speed range during the shutter sound, before the first frame.
+         binding?.holdRecordingFps()
+@@ -1303,6 +1310,11 @@
+             // Dispatch on main so a fast Finalize cannot precede storing the Recording.
+             val executor = ContextCompat.getMainExecutor(applicationContext)
+             try {
++                val outputOptions = StorageUtils.getVideoMediaStoreOutputOptions(
++                    applicationContext.contentResolver,
++                    System.currentTimeMillis(),
++                    captureLocation()
++                )
+                 videoRecording.value = if (binding != null) {
+                     val pending = binding.recorder.prepareRecording(applicationContext, outputOptions)
+                     if (videoMicMode.value) pending.withAudioEnabled()

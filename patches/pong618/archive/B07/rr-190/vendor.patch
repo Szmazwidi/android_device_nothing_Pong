@@ -1,0 +1,62 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -32385,15 +32385,6 @@
+ }
+ 
+ dex_import {
+-    name: "androidx.camera.extensions.impl.advanced",
+-    owner: "nothing",
+-    jars: [
+-        "proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar",
+-    ],
+-    system_ext_specific: true,
+-}
+-
+-dex_import {
+     name: "com.android.hotwordenrollment.common.util",
+     owner: "nothing",
+     jars: [
+@@ -35844,3 +35835,25 @@
+     installed_location: "lib64/libq3dtools_adreno.so",
+     symlink_target: "/vendor/lib64/egl/libq3dtools_adreno.so",
+ }
++
++// Select PongCameraExtensions only with a working Nothing OfflineProc stack.
++// The Night processor requires offlineproc_jni and the media.offline service.
++prebuilt_etc {
++    name: "PongCameraExtensionsXml",
++    src: "proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml",
++    filename_from_src: true,
++    sub_dir: "permissions",
++    system_ext_specific: true,
++}
++
++dex_import {
++    name: "PongCameraExtensions",
++    owner: "nothing",
++    stem: "androidx.camera.extensions.impl.advanced",
++    jars: ["proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar"],
++    system_ext_specific: true,
++    required: [
++        "PongCameraExtensionsXml",
++        "libencoderjpeg_jni",
++    ],
++}
+--- a/Pong-vendor.mk
++++ b/Pong-vendor.mk
+@@ -121,7 +121,6 @@
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/vendor.qti.hardware.qccsyshal@1.2-service.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/vendor.qti.hardware.qccsyshal@1.2-service.rc \
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/vendor.qti.qccsyshal_aidl-service.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/vendor.qti.qccsyshal_aidl-service.rc \
+     vendor/nothing/Pong/proprietary/system_ext/etc/init/wfdservice.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/wfdservice.rc \
+-    vendor/nothing/Pong/proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/advancedSample_camera_extensions.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.android.hotwordenrollment.common.util.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.android.hotwordenrollment.common.util.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.nothing.feature.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.nothing.feature.xml \
+     vendor/nothing/Pong/proprietary/system_ext/etc/permissions/com.qti.dpmframework.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/permissions/com.qti.dpmframework.xml \
+@@ -1798,7 +1797,6 @@
+     uimgbalibrary \
+     uimgbamanagerlibrary \
+     uimservicelibrary \
+-    androidx.camera.extensions.impl.advanced \
+     com.android.hotwordenrollment.common.util \
+     com.qti.dpmframework \
+     dpmapi \

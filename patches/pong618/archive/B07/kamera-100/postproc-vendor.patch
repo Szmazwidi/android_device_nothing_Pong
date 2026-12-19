@@ -1,0 +1,65 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -18725,7 +18725,7 @@
+                 "libcutils",
+                 "liblog",
+                 "libutils",
+-                "vendor.qti.hardware.camera.postproc@1.0",
++                "vendor.qti.camera.postproc@1.0-pong-oem",
+                 "libbase",
+                 "libhidlbase",
+                 "libbinder_ndk",
+@@ -25453,6 +25453,34 @@
+ }
+ 
+ cc_prebuilt_library_shared {
++    name: "vendor.qti.camera.postproc@1.0-pong-oem",
++    owner: "nothing",
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so",
++            ],
++            shared_libs: [
++                "libhidlbase",
++                "liblog",
++                "libutils",
++                "libcutils",
++                "libc++",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    prefer: true,
++    soc_specific: true,
++}
++
++cc_prebuilt_library_shared {
+     name: "vendor.qti.data.factory@2.0",
+     owner: "nothing",
+     strip: {
+@@ -26218,7 +26246,7 @@
+                 "vendor.qti.hardware.display.allocator@4.0",
+                 "vendor.qti.hardware.display.mapper@4.0",
+                 "vendor.qti.hardware.display.mapperextensions@1.1",
+-                "vendor.qti.hardware.camera.postproc@1.0",
++                "vendor.qti.camera.postproc@1.0-pong-oem",
+                 "libz",
+                 "libc",
+                 "libm",
+--- a/Pong-vendor.mk
++++ b/Pong-vendor.mk
+@@ -1495,6 +1495,7 @@
+     vendor.libdpmframework \
+     vendor.libdpmtcm \
+     vendor.libmwqemiptablemgr \
++    vendor.qti.camera.postproc@1.0-pong-oem \
+     vendor.qti.data.factory@2.0 \
+     vendor.qti.data.factory@2.1 \
+     vendor.qti.data.factory@2.2 \

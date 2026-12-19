@@ -1,0 +1,112 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -572,6 +572,10 @@
+                         startShutterAnimation(ShutterAnimation.VideoEnd)
+                         return@setOnClickListener
+                     }
++                    if (viewModel.cameraState.value == CameraState.PRE_RECORDING_VIDEO) {
++                        interruptVideo()
++                        return@setOnClickListener
++                    }
+                     if (viewModel.cameraState.value == CameraState.IDLE) {
+                         if (waitingForMicrophone) return@setOnClickListener
+                         if (viewModel.needsMicrophonePermission()) {
+@@ -791,8 +795,17 @@
+         }
+         maximumJob?.cancel()
+         viewModel.cancelZoom()
++        interruptVideo()
++        super.onPause()
++    }
++
++    private fun interruptVideo() {
++        val starting = viewModel.cameraState.value == CameraState.PRE_RECORDING_VIDEO
+         viewModel.interruptVideo()
+-        super.onPause()
++        // A cancelled shutter delay has no Recording and will never receive Finalize.
++        if (starting && viewModel.cameraState.value == CameraState.IDLE) {
++            startShutterAnimation(ShutterAnimation.VideoEnd)
++        }
+     }
+ 
+     override fun onDestroy() {
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -36,6 +36,7 @@
+ import androidx.lifecycle.viewModelScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
++import kotlinx.coroutines.Job
+ import kotlinx.coroutines.channels.awaitClose
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableSharedFlow
+@@ -146,7 +147,7 @@
+      */
+     val cameraController = LifecycleCameraController(applicationContext)
+     val highSpeed = MutableStateFlow<PongHighSpeed?>(null)
+-    private var startGeneration = 0
++    private var pendingVideoStart: Job? = null
+ 
+     // A failed high-speed bind must not feed [120,120] to a regular UHD request.
+     fun useRegularVideo(config: CameraConfiguration.Video) {
+@@ -160,8 +161,16 @@
+     }
+ 
+     fun interruptVideo() {
+-        startGeneration++
+-        if (highSpeed.value != null) stopVideo()
++        // This runs on the main thread, like captureVideo and the recorder callbacks.
++        // Cancel only the delay. Once start() has returned, wait for Finalize.
++        if (pendingVideoStart?.isActive == true) {
++            pendingVideoStart?.cancel()
++            pendingVideoStart = null
++            highSpeed.value?.releaseRecordingFps()
++            cameraState.value = CameraState.IDLE
++            return
++        }
++        stopVideo()
+     }
+ 
+     private fun stopVideo() {
+@@ -627,7 +636,7 @@
+             CameraState.IDLE -> true
+             CameraState.COUNTDOWN -> cameraMode == CameraMode.VIDEO
+             CameraState.TAKING_PHOTO -> false
+-            CameraState.PRE_RECORDING_VIDEO -> false
++            CameraState.PRE_RECORDING_VIDEO -> cameraMode == CameraMode.VIDEO
+             CameraState.RECORDING_VIDEO -> true
+             CameraState.RECORDING_VIDEO_PAUSED -> true
+         }
+@@ -1206,8 +1215,7 @@
+ 
+     fun captureVideo() {
+         if (cameraState.value != CameraState.IDLE) {
+-            // The high-speed Recorder is not owned by CameraController.
+-            stopVideo()
++            interruptVideo()
+             return
+         }
+ 
+@@ -1220,7 +1228,6 @@
+                 config.camera.cameraId, config.videoQuality, config.videoFrameRate?.value ?: 0
+             ) != (binding != null)
+         ) return
+-        val generation = startGeneration
+ 
+         // Disallow state changes while we are about to prepare for recording video
+         cameraState.value = CameraState.PRE_RECORDING_VIDEO
+@@ -1241,10 +1248,10 @@
+         // Play shutter sound
+         val delayTime = if (cameraSoundsUtils.playStartVideoRecording()) 500L else 0L
+ 
+-        viewModelScope.launch {
++        pendingVideoStart = viewModelScope.launch {
+             delay(delayTime)
+ 
+-            if (needsMicrophonePermission() || generation != startGeneration ||
++            if (needsMicrophonePermission() ||
+                 binding !== highSpeed.value || config !== _cameraConfiguration.value
+             ) {
+                 binding?.releaseRecordingFps()

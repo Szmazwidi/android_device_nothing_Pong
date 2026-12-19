@@ -1,0 +1,150 @@
+diff --git a/minui/graphics_drm.cpp b/minui/graphics_drm.cpp
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -51,6 +51,57 @@
+     (void)ignored;
+   }
+ }
++
++namespace {
++// Pong SDE uAPI (display/drm/sde_drm.h, drm_msm_event_req/resp). Generic
++// recovery builds have libdrm headers but no vendor kernel header dependency.
++constexpr uint32_t kPanelDead = 0x80000006;
++struct PanelEventRequest {
++  uint32_t object_id;
++  uint32_t object_type;
++  uint32_t event;
++  alignas(8) uint64_t client_context;
++  uint32_t index;
++};
++struct PanelEvent {
++  drm_event base;
++  PanelEventRequest info;
++  uint8_t dead;
++};
++static_assert(sizeof(PanelEventRequest) == 32 && offsetof(PanelEvent, dead) == 40);
++constexpr auto kRegisterEvent = DRM_IOW(DRM_COMMAND_BASE + 0x41, PanelEventRequest);
++
++// Like SM8450 HWEventsDRM, keep private events off the page-flip queue.
++// Closing this separate DRM file drops its subscription in msm_release.
++android::base::unique_fd WatchStartupPanel(const std::string& path, uint32_t connector) {
++  android::base::unique_fd fd(open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK));
++  PanelEventRequest req = { connector, DRM_MODE_OBJECT_CONNECTOR, kPanelDead, 0, 0 };
++  if (fd == -1 || drmIoctl(fd.get(), kRegisterEvent, &req) != 0) {
++    LogStartupDrm(android::base::StringPrintf("panel event unavailable errno=%d", errno));
++    return {};
++  }
++  LogStartupDrm("panel event armed");
++  return fd;
++}
++
++bool StartupPanelDead(int fd, uint32_t connector) {
++  if (fd < 0) return false;
++  // SDE queues one event per failure synchronously before SETCRTC returns.
++  // The wire payload is one byte, without the trailing C++ struct padding.
++  PanelEvent event{};
++  constexpr size_t length = offsetof(PanelEvent, dead) + sizeof(event.dead);
++  const ssize_t n = TEMP_FAILURE_RETRY(read(fd, &event, length));
++  if (n < 0 && errno == EAGAIN) return false;
++  if (n != static_cast<ssize_t>(length) || event.base.length != length ||
++      event.base.type != kPanelDead || event.info.event != kPanelDead ||
++      event.info.object_type != DRM_MODE_OBJECT_CONNECTOR || event.info.object_id != connector ||
++      event.dead != 1) {
++    LogStartupDrm("invalid panel event or read failure");
++    return false;
++  }
++  return true;
++}
++}  // namespace
+ 
+ GRSurfaceDrm::~GRSurfaceDrm() {
+   if (mmapped_buffer_) {
+@@ -158,15 +209,8 @@
+   return surface;
+ }
+ 
+-void MinuiBackendDrm::DrmDisableCrtc(int drm_fd, drmModeCrtc* crtc) {
+-  if (crtc) {
+-    drmModeSetCrtc(drm_fd, crtc->crtc_id,
+-                   0,         // fb_id
+-                   0, 0,      // x,y
+-                   nullptr,   // connectors
+-                   0,         // connector_count
+-                   nullptr);  // mode
+-  }
++bool MinuiBackendDrm::DrmDisableCrtc(int drm_fd, drmModeCrtc* crtc) {
++  return crtc && drmModeSetCrtc(drm_fd, crtc->crtc_id, 0, 0, 0, nullptr, 0, nullptr) == 0;
+ }
+ 
+ bool MinuiBackendDrm::DrmEnableCrtc(int drm_fd, drmModeCrtc* crtc,
+@@ -340,6 +384,7 @@
+ 
+ GRSurface* MinuiBackendDrm::Init() {
+   drmModeRes* res = nullptr;
++  std::string card_path;
+   drm_fd = -1;
+ 
+   /* Consider DRM devices in order. */
+@@ -362,6 +407,7 @@
+     if (res->count_crtcs > 0 && res->count_connectors > 0) {
+       if (auto* connected = find_first_connected_connector(fd.get(), res)) {
+         drmModeFreeConnector(connected);
++        card_path = dev_name;
+         drm_fd = fd.release();
+         break;
+       }
+@@ -418,21 +464,40 @@
+ 
+   const auto* connector = drm[DRM_MAIN].monitor_connector;
+   const auto* crtc = drm[DRM_MAIN].monitor_crtc;
++  android::base::unique_fd panel_events;
+   // Keep the tested Pong panel handoff before the first modeset. Other panels
+   // need no delay. This is separate from the deadline for the first two flips.
+   if (android::base::GetProperty("ro.product.device", "") == "Pong") {
+     LogStartupDrm("pre-modeset wait begin: 5000 ms");
+     std::this_thread::sleep_for(std::chrono::milliseconds(5000));
+     LogStartupDrm("pre-modeset wait complete");
++    if (connector->connector_type == DRM_MODE_CONNECTOR_DSI) {
++      panel_events = WatchStartupPanel(card_path, connector->connector_id);
++    }
+   }
+   LogStartupDrm(android::base::StringPrintf("modeset begin connector=%u crtc=%u mode=%ux%u",
+                                           connector->connector_id, crtc->crtc_id,
+                                           static_cast<unsigned>(crtc->mode.hdisplay),
+                                           static_cast<unsigned>(crtc->mode.vdisplay)));
+-  if (!DrmEnableCrtc(drm_fd, drm[DRM_MAIN].monitor_crtc, drm[DRM_MAIN].GRSurfaceDrms[1],
+-                     &drm[DRM_MAIN].monitor_connector->connector_id)) {
++  auto enable = [&]() {
++    auto& main = drm[DRM_MAIN];
++    return DrmEnableCrtc(drm_fd, main.monitor_crtc, main.GRSurfaceDrms[1],
++                         &main.monitor_connector->connector_id);
++  };
++  if (!enable()) {
+     LogStartupDrm("modeset failed");
+     return nullptr;
++  }
++  if (StartupPanelDead(panel_events.get(), connector->connector_id)) {
++    // Page flips can still complete on a dead panel. SDE clears panel_dead
++    // on bridge disable and esd_recovery_pending on a new active transition.
++    LogStartupDrm("PANEL_DEAD during modeset, cycling main CRTC once");
++    if (!DrmDisableCrtc(drm_fd, drm[DRM_MAIN].monitor_crtc) || !enable() ||
++        StartupPanelDead(panel_events.get(), connector->connector_id)) {
++      LogStartupDrm("panel restart failed");
++      return nullptr;
++    }
++    LogStartupDrm("panel restart modeset complete");
+   }
+   LogStartupDrm("modeset complete");
+ 
+diff --git a/minui/graphics_drm.h b/minui/graphics_drm.h
+--- a/minui/graphics_drm.h
++++ b/minui/graphics_drm.h
+@@ -63,7 +63,7 @@
+   bool HasMultipleConnectors() override;
+ 
+  private:
+-  void DrmDisableCrtc(int drm_fd, drmModeCrtc* crtc);
++  bool DrmDisableCrtc(int drm_fd, drmModeCrtc* crtc);
+   bool DrmEnableCrtc(int drm_fd, drmModeCrtc* crtc, const std::unique_ptr<GRSurfaceDrm>& surface,
+                      uint32_t* conntcors);
+   void DisableNonMainCrtcs(int fd, drmModeRes* resources, drmModeCrtc* main_crtc);

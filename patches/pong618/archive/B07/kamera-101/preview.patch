@@ -1,0 +1,37 @@
+--- a/JpegSequenceProbe.java
++++ b/JpegSequenceProbe.java
+@@ -73,15 +73,19 @@
+             if (!"switch".equals(suite)) throw new IllegalArgumentException("Expected switch");
+             android.os.PowerManager pm = getTargetContext().getSystemService(android.os.PowerManager.class);
+             final long start = android.os.SystemClock.elapsedRealtime();
+-            for (int step=0; step<6; step++) {
++            for (int step=0; step<3; step++) {
+                 if (pm.getCurrentThermalStatus() >= 2 || !pm.isInteractive()
+                         || android.os.SystemClock.elapsedRealtime() - start > 35000)
+                     throw new IllegalStateException("Guard");
+                 String id = step % 2 == 0 ? "0" : "1";
+                 String size = id.equals("0") ? "8192x6144" : "6560x4928";
+                 long begin = android.os.SystemClock.elapsedRealtime();
++                JSONObject before = previewTrip(manager,id);
+                 JSONObject item = CropPair.measure(manager, id, manager.getCameraCharacteristics(id),
+                         "ratio@" + size);
++                if (!"buffer_delivered".equals(item.getJSONObject("capture").getString("status")))
++                    throw new IllegalStateException("Missing maximum JPEG");
++                item.put("preview_before",before).put("preview_return",previewTrip(manager,id));
+                 item.put("start_ms", begin).put("closed_ms", android.os.SystemClock.elapsedRealtime())
+                         .put("thermal", pm.getCurrentThermalStatus()).put("step", step);
+                 phases.put(item);
+@@ -210,6 +214,13 @@
+                 .put("size", size == null ? JSONObject.NULL : size.toString())
+                 .put("start_epoch_ms", begin).put("end_epoch_ms", System.currentTimeMillis()));
+         SystemClock.sleep(100);
++    }
++
++    private static JSONObject previewTrip(CameraManager manager, String id) throws Exception {
++        long begin = SystemClock.elapsedRealtime();
++        try (Rig rig = new Rig(manager, id, HD, ImageFormat.YUV_420_888, DEFAULT)) {
++            return PreviewReturn.measure(rig.device.get(), rig.session.get(), rig.readers.get(0), rig.handler, begin);
++        }
+     }
+ 
+     static final class Rig implements AutoCloseable {

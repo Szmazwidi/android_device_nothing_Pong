@@ -1,0 +1,13 @@
+diff --git a/shared/util.c b/shared/util.c
+index e2bab83a23105693a1b12d9fb59a00de65d90e1c..123acde650f4c7dd8a3311129d2fd290492ea958 100644
+--- a/shared/util.c
++++ b/shared/util.c
+@@ -451,7 +451,7 @@ int mkdir_p(const char *path, int len, mode_t mode)
+ 
+ int mkdir_parents(const char *path, mode_t mode)
+ {
+-	char *end = strrchr(path, '/');
++	const char *end = strrchr(path, '/');
+ 
+ 	/* no parent directories */
+ 	if (end == NULL)

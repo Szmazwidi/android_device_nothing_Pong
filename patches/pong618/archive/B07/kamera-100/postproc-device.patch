@@ -1,0 +1,42 @@
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -93,6 +93,18 @@
+         .binary_regex_replace(rb'persist\.vendor\.radio\.poweron_opt', b'persist.vendor.radio.poweron_ign'),
+     ('vendor/lib64/libntcamallocator.so', 'vendor/lib64/vendor.noth.hardware.camera-service-impl.so'): blob_fixup()
+         .add_needed('libui_shim.so'),
++    # Keep both Nothing postproc users on the same factory HIDL ABI.
++    # An equal-size SONAME keeps .dynstr and .dynsym in their read-only load.
++    # Based on paulblazer15/device_nothing_Pong@a4400b42, adapted for Pong 6.18.
++    (
++        'vendor/lib64/libntofflinepostproc.so',
++        'vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so',
++        'vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so',
++    ): blob_fixup()
++        .binary_regex_replace(
++            rb'\x00vendor\.qti\.hardware\.camera\.postproc@1\.0\.so\x00',
++            b'\x00vendor.qti.camera.postproc@1.0-pong-oem.so\x00',
++        ),
+     'system_ext/lib64/vendor.qti.hardware.qccsyshal@1.2-halimpl.so': blob_fixup()
+         .replace_needed('libprotobuf-cpp-full.so', 'libprotobuf-cpp-full-21.7.so'),
+     'system_ext/etc/seccomp_policy/tcmd.policy': blob_fixup()
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -711,7 +711,7 @@
+ vendor/lib64/libntcamultrahdr.so|7eb2b32a5a4fe1a2980f12bdc53d29974cbc61e6
+ vendor/lib64/libntcamyuv.so|4c82adb47a481e266167e083505355ab61c64bfb
+ vendor/lib64/libntf.so|0e404496c835a13ebe9ec72e0137fadc30980c69
+-vendor/lib64/libntofflinepostproc.so|9dbe0e8bb7cc4ceedec812db2ab8853d3964e357
++vendor/lib64/libntofflinepostproc.so|9dbe0e8bb7cc4ceedec812db2ab8853d3964e357|c1814423898f966893c75b690209350248ba0c3d
+ vendor/lib64/libomp.so|1a4c5c338cb2a8775331a5b2e2b3a5de9c1658c6
+ vendor/lib64/libopencv.so|c629750abff764b3f2533d0142bbf851ed997d8b
+ vendor/lib64/libopencv3a.so|0e2e61f916e7136277df34eeb41edd8158ae1e46
+@@ -736,7 +736,8 @@
+ vendor/lib64/libubifocus.so|71b1fc2c887209b726521d9d61547fc928a06b0b
+ vendor/lib64/libvideoml.so|3d19086529c0e9a55d9c85bb32aa4fa5e25b7f06
+ vendor/lib64/vendor.qti.hardware.camera.aon@1.0-service-impl.so|f32e6840a17e8900543521a3b01725e031196efd
+-vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so|2512413bd9e9d0253a4a1da10677443ffc47c241
++vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so|2512413bd9e9d0253a4a1da10677443ffc47c241|53bbc62a5e86bf7dee84b82dc0078f59c1443ff3
++vendor/lib64/vendor.qti.hardware.camera.postproc@1.0.so:vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so|ba60b05672367a92cabf4fe01adedbc6169391ee|0d330f910de1c8c3e119e1035d33c3ccbdc6fd66
+ 
+ # Camera firmware
+ vendor/firmware/CAMERA_ICP.b00|4e74bc14223a4ef4dfa13a3453d13cd10c7d7079

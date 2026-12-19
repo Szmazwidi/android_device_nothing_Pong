@@ -1,0 +1,33 @@
+--- a/CropPair.java
++++ b/CropPair.java
+@@ -27,18 +27,29 @@
+                 !keys.contains(CaptureRequest.SCALER_CROP_REGION) || !keys.contains(CaptureRequest.SENSOR_PIXEL_MODE))
+             throw new IllegalStateException("Public maximum crop metadata does not qualify");
+         int w = active.width(), h = active.height();
++        String[] parts = variant.split("@", -1);
++        if (parts.length != 2) throw new IllegalArgumentException("Expected crop@size");
++        Size output = Size.parseSize(parts[1]);
++        variant = parts[0];
+         Rect crop;
+         switch (variant) {
+             case "default": crop = null; break;
+             case "full": crop = new Rect(0, 0, w, h); break;
++            case "near":
++                crop = new Rect(0, 0, w, h);
++                crop.inset(8, 6);
++                break;
+             case "center": crop = new Rect(w / 4, h / 4, w - w / 4, h - h / 4); break;
+             default: throw new IllegalArgumentException("Unknown crop");
+         }
++        if (crop != null && !new Rect(0, 0, w, h).contains(crop))
++            throw new IllegalArgumentException("Crop outside the active-relative coordinate system");
+         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+         List<Size> sizes = new ArrayList<>();
+         for (Size[] list : new Size[][] {map.getOutputSizes(ImageFormat.JPEG), map.getHighResolutionOutputSizes(ImageFormat.JPEG)})
+             if (list != null) sizes.addAll(Arrays.asList(list));
+-        Size size = sizes.stream().max(Comparator.comparingLong(s -> (long) s.getWidth() * s.getHeight())).get();
++        if (!sizes.contains(output)) throw new IllegalArgumentException("Unadvertised maximum JPEG size");
++        Size size = output;
+         JSONObject entry = new JSONObject().put("camera", id).put("variant", variant).put("size", size.toString())
+                 .put("active", active.flattenToString()).put("max_zoom", maxZoom)
+                 .put("requested_crop", crop == null ? JSONObject.NULL : crop.flattenToString());

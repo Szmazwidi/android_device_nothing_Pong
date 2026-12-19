@@ -1,0 +1,77 @@
+diff --git a/btCLS33/pwr/btpower.c b/btCLS33/pwr/btpower.c
+--- a/btCLS33/pwr/btpower.c
++++ b/btCLS33/pwr/btpower.c
+@@ -736,16 +736,21 @@
+ 	}
+ 
+ 	if (enable) {
+-		gpio_direction_output(xo_clk_gpio, 1);
++		rc = gpio_direction_output(xo_clk_gpio, 1);
+ 		/*XO CLK must be asserted for some time before BT_EN */
+ 		usleep_range(100, 200);
+ 	} else {
+ 		/* Assert XO CLK ~(2-5)ms before off for valid latch in HW */
+ 		usleep_range(4000, 6000);
+-		gpio_direction_output(xo_clk_gpio, 0);
+-	}
+-
+-	pr_info("%s:gpio(%d) success\n", __func__, xo_clk_gpio);
++		rc = gpio_direction_output(xo_clk_gpio, 0);
++	}
++
++	if (rc)
++		pr_err("%s: XO_CLK gpio=%d requested=%d direction_rc=%d\n",
++		       __func__, xo_clk_gpio, enable, rc);
++	else
++		pr_info("%s: XO_CLK gpio=%d requested=%d direction_rc=0\n",
++			__func__, xo_clk_gpio, enable);
+ 
+ 	gpio_free(xo_clk_gpio);
+ }
+@@ -871,9 +876,8 @@
+ 			gpio_get_value(bt_reset_gpio);
+ 		msleep(50);
+ 		}
+-		pr_info("BTON:Turn Bt OFF post asserting BT_EN to low\n");
+-		pr_info("bt-reset-gpio(%d) value(%d)\n", bt_reset_gpio,
+-			gpio_get_value(bt_reset_gpio));
++		pr_info("BTON: BT_EN after reset decision gpio(%d) value(%d)\n",
++			bt_reset_gpio, gpio_get_value(bt_reset_gpio));
+ 
+ 		if (bt_sw_ctrl_gpio >= 0) {
+ 			power_src.platform_state[BT_SW_CTRL_GPIO] =
+diff --git a/cnssCLS32/drivers/net/wireless/cnss2/power.c b/cnssCLS32/drivers/net/wireless/cnss2/power.c
+--- a/cnssCLS32/drivers/net/wireless/cnss2/power.c
++++ b/cnssCLS32/drivers/net/wireless/cnss2/power.c
+@@ -1067,19 +1067,27 @@
+ 	}
+ 
+ 	if (ret) {
+-		cnss_pr_err("QCA6490 XO CLK Gpio request failed\n");
++		cnss_pr_err("QCA6490 XO_CLK gpio=%d requested=%d request_rc=%d\n",
++			    xo_clk_gpio, enable, ret);
+ 		return;
+ 	}
+ 
+ 	if (enable) {
+-		gpio_direction_output(xo_clk_gpio, 1);
++		ret = gpio_direction_output(xo_clk_gpio, 1);
+ 		/*XO CLK must be asserted for some time before WLAN_EN */
+ 		usleep_range(100, 200);
+ 	} else {
+ 		/* Assert XO CLK ~(2-5)ms before off for valid latch in HW */
+ 		usleep_range(2000, 5000);
+-		gpio_direction_output(xo_clk_gpio, 0);
+-	}
++		ret = gpio_direction_output(xo_clk_gpio, 0);
++	}
++
++	if (ret)
++		cnss_pr_err("QCA6490 XO_CLK gpio=%d requested=%d direction_rc=%d\n",
++			    xo_clk_gpio, enable, ret);
++	else
++		cnss_pr_dbg("QCA6490 XO_CLK gpio=%d requested=%d direction_rc=0\n",
++			    xo_clk_gpio, enable);
+ 
+ 	gpio_free(xo_clk_gpio);
+ }

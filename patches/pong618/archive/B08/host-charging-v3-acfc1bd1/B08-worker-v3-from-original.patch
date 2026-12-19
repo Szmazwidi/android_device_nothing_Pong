@@ -1,0 +1,511 @@
+--- a/charging/charging-control.cpp
++++ b/charging/charging-control.cpp
+@@ -1,231 +1,241 @@
+ #define LOG_TAG "nt-charging-control"
+ 
++#include <cerrno>
++#include <charconv>
++#include <chrono>
++#include <dirent.h>
+ #include <fcntl.h>
+-#include <chrono>
+-#include <iterator>
+-#include <fstream>
+-#include <thread>
+-#include <dirent.h>
+ #include <log/log.h>
++#include <optional>
++#include <string_view>
++#include <unistd.h>
+ #include "charging-control.h"
+ 
+-#define MAX_PATH		(256)
+-#define THERMAL_SYSFS		"/sys/class/thermal/"
+-#define TZ_DIR_NAME		"thermal_zone"
+-#define TZ_DIR_FMT		"thermal_zone%d"
+-#define TZ_TYPE			"type"
+-
+-#define USB_CHG_ONLINE "/sys/class/power_supply/usb/online"
+-#define USB_CHG_TYPE "/sys/class/power_supply/usb/usb_type"
+-#define BATTERY_SCENARIO_FCC "/sys/class/qcom-battery/scenario_fcc"
+-#define WLS_CHG_ONLINE "/sys/class/power_supply/wireless/online"
+-
+-#define CHG_LIMIT_INTERVAL 500
+-
+-int CHG_VOLT_TBL[] = { 9000, 8500, 8000, 7500, 7000, 6500,
+-                      6000, 5500, 5000, 4500, 4000, 3500,
+-                      3000, 2500, 2400, 2000, 1600, 1500,
+-                      1200, 1000, 500, 0 };
+-int ppsTempThresholds[] = { 35000, 37000, 39000, 41000, 43000, 48000 };
+-int ppsVoltLimit[] = { 4, 6, 10, 12, 15, 21 };
+-int qcTempThresholds[] = { 35000, 37000, 39000, 41000, 48000 };
+-int qcVoltLimit[] = { 8, 12, 15, 16, 21 };
+-int wlsTempThresholds[] = { 35000, 41000, 48000 };
+-int wlsVoltLimit[] = { 15, 19, 21 };
+-
+-string ChargeStatusListener::read_line(const char *file) {
+-    ifstream input_file(file);
+-    string output;
+-
+-    if (!input_file.is_open())
+-        ALOGE("open %s failed", file);
+-
+-    getline(input_file, output);
+-    return output;
+-}
+-
+-int ChargeStatusListener::write_value(const char *file, const char *value) {
+-    int fd;
+-    int ret;
+-
+-    fd = TEMP_FAILURE_RETRY(open(file, O_WRONLY));
+-    if (fd < 0) {
+-        ALOGE("open %s failed, errno = %d", file, errno);
+-        return -errno;
+-    }
+-
+-    ret = TEMP_FAILURE_RETRY(write(fd, value, strlen(value) + 1));
+-    if (ret == -1) {
+-        ret = -errno;
+-    } else {
+-        ret = 0;
+-    }
+-
+-    errno = 0;
++namespace {
++constexpr char THERMAL_SYSFS[] = "/sys/class/thermal/";
++constexpr char USB_CHG_ONLINE[] = "/sys/class/power_supply/usb/online";
++constexpr char USB_CHG_TYPE[] = "/sys/class/power_supply/usb/usb_type";
++constexpr char BATTERY_SCENARIO_FCC[] = "/sys/class/qcom-battery/scenario_fcc";
++constexpr char WLS_CHG_ONLINE[] = "/sys/class/power_supply/wireless/online";
++constexpr int CHG_LIMIT_INTERVAL = 500;
++
++// Keep the original thermal curves and table indices.
++constexpr int CHG_VOLT_TBL[] = { 9000, 8500, 8000, 7500, 7000, 6500,
++                                6000, 5500, 5000, 4500, 4000, 3500,
++                                3000, 2500, 2400, 2000, 1600, 1500,
++                                1200, 1000, 500, 0 };
++constexpr int ppsTempThresholds[] = { 35000, 37000, 39000, 41000, 43000, 48000 };
++constexpr int ppsVoltLimit[] = { 4, 6, 10, 12, 15, 21 };
++constexpr int qcTempThresholds[] = { 35000, 37000, 39000, 41000, 48000 };
++constexpr int qcVoltLimit[] = { 8, 12, 15, 16, 21 };
++constexpr int wlsTempThresholds[] = { 35000, 41000, 48000 };
++constexpr int wlsVoltLimit[] = { 15, 19, 21 };
++
++enum class Source { Usb, Pps, Wireless };
++
++// A short or corrupt attribute must not turn into a valid numeric prefix.
++std::optional<string> readLine(const char* path) {
++    const int fd = TEMP_FAILURE_RETRY(open(path, O_RDONLY | O_CLOEXEC));
++    if (fd < 0) return std::nullopt;
++    char buf[256];
++    const ssize_t n = TEMP_FAILURE_RETRY(read(fd, buf, sizeof(buf)));
+     close(fd);
+-
+-    return ret;
+-}
+-
+-int ChargeStatusListener::write_value(const char *file, int value) {
+-    return write_value(file, to_string(value).c_str());
+-}
+-
+-int ChargeStatusListener::get_tzn(string sensor_name)
+-{
+-    DIR *tdir = NULL;
+-    struct dirent *tdirent = NULL;
+-    int found = -1;
+-    int tzn = 0;
+-    char name[MAX_PATH] = {0};
+-
+-    tdir = opendir(THERMAL_SYSFS);
+-    if (!tdir) {
+-        ALOGE("get_tzn: Unable to open %s", THERMAL_SYSFS);
+-        return found;
+-    }
+-
+-    while ((tdirent = readdir(tdir))) {
+-        if (strncmp(tdirent->d_name, TZ_DIR_NAME, strlen(TZ_DIR_NAME)) != 0)
+-            continue;
+-
+-        snprintf(name, sizeof(name), "%s%s/%s",
+-                 THERMAL_SYSFS, tdirent->d_name, TZ_TYPE);
+-
+-        string buf = read_line(name);
+-        if (buf.empty()) {
+-            ALOGE("get_tzn: sensor name read error for tz: %s", tdirent->d_name);
++    if (n < 2 || n == static_cast<ssize_t>(sizeof(buf)) || buf[n - 1] != '\n') return std::nullopt;
++    string text(buf, n - 1);
++    if (text.find_first_of("\n\r\0", 0, 3) != string::npos) return std::nullopt;
++    return text;
++}
++
++std::optional<int> number(const char* path) {
++    const auto text = readLine(path);
++    if (!text || (*text)[0] < '0' || (*text)[0] > '9') return std::nullopt;
++    int value;
++    const char* end = text->data() + text->size();
++    const auto parsed = std::from_chars(text->data(), end, value);
++    if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
++    return value;
++}
++
++std::optional<Source> source() {
++    const auto usb = readLine(USB_CHG_ONLINE);
++    const auto wls = readLine(WLS_CHG_ONLINE);
++    if (usb == "0" && wls == "1") return Source::Wireless;
++    if (usb != "1" || wls != "0") return std::nullopt;
++
++    const auto types = readLine(USB_CHG_TYPE);
++    if (!types) return std::nullopt;
++    std::string_view rest(*types);
++    std::optional<Source> selected;
++    while (!rest.empty()) {
++        const auto space = rest.find(' ');
++        const auto token = rest.substr(0, space);
++        if (token.empty() || space == rest.size() - 1) return std::nullopt;
++        if (token.find_first_of("[]") != std::string_view::npos) {
++            if (selected) return std::nullopt;
++            if (token == "[PD_PPS]") selected = Source::Pps;
++            else if (token == "[SDP]" || token == "[DCP]" || token == "[CDP]" ||
++                     token == "[ACA]" || token == "[C]" || token == "[PD]" ||
++                     token == "[PD_DRP]" || token == "[BrickID]") selected = Source::Usb;
++            else return std::nullopt;
++        } else if (token.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
++                   != std::string_view::npos) return std::nullopt;
++        if (space == std::string_view::npos) break;
++        rest.remove_prefix(space + 1);
++    }
++    return selected;
++}
++
++std::optional<int> temperature(Source input) {
++    const bool wireless = input == Source::Wireless;
++    const char* primary = wireless ? "shell_back" : "shell_front";
++    const char* fallback = wireless ? "wls-therm" : "battery";
++    DIR* dir = opendir(THERMAL_SYSFS);
++    if (!dir) return std::nullopt;
++
++    string preferred, backup;
++    bool incomplete = false;
++    for (;;) {
++        errno = 0;
++        const auto* entry = readdir(dir);
++        if (!entry) {
++            if (errno) incomplete = true;
++            break;
++        }
++        const std::string_view name(entry->d_name);
++        constexpr std::string_view prefix = "thermal_zone";
++        if (name.substr(0, prefix.size()) != prefix || name.size() == prefix.size() ||
++            name.find_first_not_of("0123456789", prefix.size()) != std::string_view::npos) continue;
++        const string path = string(THERMAL_SYSFS) + entry->d_name;
++        const auto type = readLine((path + "/type").c_str());
++        if (!type) {
++            incomplete = true;
+             continue;
+         }
+-
+-        if (strncmp(buf.c_str(), sensor_name.c_str(), sensor_name.length()) == 0) {
+-            found = 1;
+-            break;
++        if (*type != primary && *type != fallback) continue;
++        string& slot = *type == primary ? preferred : backup;
++        if (!slot.empty()) {
++            closedir(dir);
++            return std::nullopt;
+         }
+-    }
+-
+-    if (found == 1) {
+-        sscanf(tdirent->d_name, TZ_DIR_FMT, &tzn);
+-        found = tzn;
+-    }
+-
+-    closedir(tdir);
+-    return found;
+-}
+-
+-int ChargeStatusListener::get_charge_temp() {
+-    int tzn, temp;
+-    char path[MAX_PATH];
+-
+-    if (usbChgActive) {
+-        tzn = get_tzn("shell_front");
+-        if (tzn >= 0) {
+-            snprintf(path, sizeof(path), "%sthermal_zone%d/temp", THERMAL_SYSFS, tzn);
+-            temp = stoi(read_line(path));
+-            if (temp > 0) return temp;
+-        }
+-        tzn = get_tzn("battery");
+-        snprintf(path, sizeof(path), "%sthermal_zone%d/temp", THERMAL_SYSFS, tzn);
+-        temp = stoi(read_line(path));
+-        return temp;
+-    }
+-
+-    if (wlsChgActive) {
+-        tzn = get_tzn("shell_back");
+-        if (tzn >= 0) {
+-            snprintf(path, sizeof(path), "%sthermal_zone%d/temp", THERMAL_SYSFS, tzn);
+-            temp = stoi(read_line(path));
+-            if (temp > 0) return temp;
+-        }
+-        tzn = get_tzn("wls-therm");
+-        snprintf(path, sizeof(path), "%sthermal_zone%d/temp", THERMAL_SYSFS, tzn);
+-        temp = stoi(read_line(path));
+-        return temp;
+-    }
+-
+-    return 0;
+-}
+-
+-vector<int> ChargeStatusListener::get_charge_tempThresholds() {
+-    if (usbChgActive)
+-        return usingPps
+-            ? vector<int>(begin(ppsTempThresholds), end(ppsTempThresholds))
+-            : vector<int>(begin(qcTempThresholds), end(qcTempThresholds));
+-    if (wlsChgActive)
+-        return vector<int>(begin(wlsTempThresholds), end(wlsTempThresholds));
+-    return {};
+-}
+-
+-vector<int> ChargeStatusListener::get_charge_voltLimits() {
+-    if (usbChgActive)
+-        return usingPps
+-            ? vector<int>(begin(ppsVoltLimit), end(ppsVoltLimit))
+-            : vector<int>(begin(qcVoltLimit), end(qcVoltLimit));
+-    if (wlsChgActive)
+-        return vector<int>(begin(wlsVoltLimit), end(wlsVoltLimit));
+-    return {};
++        slot = path;
++    }
++    closedir(dir);
++
++    // Use a backup only when the primary is absent, not when a broken read
++    // could hide a hot primary. Never use power_supply/battery/temp (deci-C).
++    if (preferred.empty() && (incomplete || backup.empty())) return std::nullopt;
++    const string& zone = preferred.empty() ? backup : preferred;
++    const auto temp = number((zone + "/temp").c_str());
++    // A sub-degree reading is indistinguishable from a misplaced deci-C
++    // sample (the archived 25 C reading is 250 vs 25000). Don't guess units.
++    if (!temp || *temp < 1000) return std::nullopt;
++    if (readLine((zone + "/type").c_str()) != (preferred.empty() ? fallback : primary))
++        return std::nullopt;
++    return temp;
++}
++
++template <size_t N>
++int lookup(int temp, const int (&thresholds)[N], const int (&limits)[N]) {
++    int index = 0;
++    for (size_t i = 0; i < N && temp >= thresholds[i]; ++i) index = limits[i];
++    return CHG_VOLT_TBL[index];
++}
++
++struct Request {
++    Source input;
++    int previous;
++    int target;
++};
++
++std::optional<Request> sample() {
++    const auto input = source();
++    if (!input) return std::nullopt;
++    const auto previous = number(BATTERY_SCENARIO_FCC);
++    if (!previous || *previous > CHG_VOLT_TBL[0]) return std::nullopt;
++    const auto temp = temperature(*input);
++    if (!temp) return std::nullopt;
++    int target;
++    switch (*input) {
++        case Source::Usb: target = lookup(*temp, qcTempThresholds, qcVoltLimit); break;
++        case Source::Pps: target = lookup(*temp, ppsTempThresholds, ppsVoltLimit); break;
++        case Source::Wireless: target = lookup(*temp, wlsTempThresholds, wlsVoltLimit); break;
++        default: return std::nullopt;
++    }
++    return Request{*input, *previous, target};
++}
++}  // namespace
++
++ChargeStatusListener::~ChargeStatusListener() {
++    {
++        std::lock_guard<std::mutex> lock(stateMutex);
++        stopping = true;
++    }
++    stateChanged.notify_one();
++    if (worker.joinable()) worker.join();
++}
++
++bool ChargeStatusListener::current(uint64_t epoch) {
++    std::lock_guard<std::mutex> lock(stateMutex);
++    return !stopping && mStatus == BatteryStatus::CHARGING && generation == epoch;
++}
++
++void ChargeStatusListener::updateLimit(uint64_t epoch) {
++    const auto request = sample();
++    if (!current(epoch)) return;
++    if (!request) {
++        if (!invalidSample) ALOGE("Skipping invalid charging sample");
++        invalidSample = true;
++        return;
++    }
++    invalidSample = false;
++    if (request->target == request->previous) return;
++    const string value = std::to_string(request->target);
++    const size_t length = value.size() + 1;  // Preserve the V2 wire format.
++    const int fd = TEMP_FAILURE_RETRY(open(BATTERY_SCENARIO_FCC, O_WRONLY | O_CLOEXEC));
++    if (fd < 0) {
++        ALOGE("scenario_fcc open failed: %d", errno);
++        return;
++    }
++    // A blocked open is still preparation. Recheck the policy and epoch
++    // after it. Do not hold the callback mutex over any sysfs operation.
++    const auto fresh = current(epoch) ? sample() : std::nullopt;
++    if (fresh && fresh->input == request->input && fresh->previous == request->previous &&
++        fresh->target == request->target && source() == request->input && current(epoch)) {
++        // Admission is the last locked check above. No userspace check can
++        // cancel a write already admitted. Never send a short write's tail
++        // or retry EINTR without a fresh generation and new sensor sample.
++        const ssize_t written = write(fd, value.c_str(), length);
++        const int rc = written < 0 ? -errno : (static_cast<size_t>(written) == length ? 0 : -EIO);
++        if (rc) ALOGE("scenario_fcc write failed: %d", rc);
++        if (!current(epoch)) ALOGD("FCC reserved request finished after state change");
++    }
++    close(fd);
+ }
+ 
+ void ChargeStatusListener::limitCharge() {
+-    ALOGD("Start charging limit process");
+-    while (enableChgLimit) {
+-        int last_volt_limit = stoi(read_line(BATTERY_SCENARIO_FCC));
+-        int volt_limit_index = 0;
+-        int current_temp = get_charge_temp();
+-        auto tempThresholds = get_charge_tempThresholds();
+-        auto voltLimits = get_charge_voltLimits();
+-        int i, current_volt_limit;
+-
+-        for (i = 0; i < tempThresholds.size(); i++) {
+-            if (current_temp >= tempThresholds[i]) {
+-                volt_limit_index = voltLimits[i];
+-            } else {
+-                break;
+-            }
+-        }
+-
+-        current_volt_limit = CHG_VOLT_TBL[volt_limit_index];
+-        if (current_volt_limit != last_volt_limit) {
+-            ALOGD("Current temp: %d, limit charging to %dmA, last charging limit %dmA", 
+-                current_temp, current_volt_limit, last_volt_limit);
+-            write_value(BATTERY_SCENARIO_FCC, current_volt_limit);
+-        }
+-
+-        this_thread::sleep_for(chrono::milliseconds(CHG_LIMIT_INTERVAL));
+-
+-        if (!enableChgLimit) {
+-            ALOGD("Stop charging limit process");
+-            break;
+-        }
++    ALOGD("Start charging limit worker");
++    std::unique_lock<std::mutex> lock(stateMutex);
++    for (;;) {
++        stateChanged.wait(lock, [this] { return stopping || mStatus == BatteryStatus::CHARGING; });
++        if (stopping) return;
++        const uint64_t epoch = generation;
++        lock.unlock();
++        updateLimit(epoch);
++        lock.lock();
++        stateChanged.wait_for(lock, std::chrono::milliseconds(CHG_LIMIT_INTERVAL),
++                              [this, epoch] { return stopping || generation != epoch; });
+     }
+ }
+ 
+ ndk::ScopedAStatus ChargeStatusListener::healthInfoChanged(const HealthInfo& info) {
+-    ALOGV("healthInfoChanged: %d", info.batteryStatus);
+-    if (info.batteryStatus != mStatus) {
++    {
++        std::lock_guard<std::mutex> lock(stateMutex);
++        if (stopping || info.batteryStatus == mStatus) return ndk::ScopedAStatus::ok();
+         mStatus = info.batteryStatus;
+-        ALOGD("Battery status changed: %d", mStatus);
+-        usbChgActive = stoi(read_line(USB_CHG_ONLINE));
+-        wlsChgActive = stoi(read_line(WLS_CHG_ONLINE));
+-        if (mStatus == BatteryStatus::CHARGING) {
+-            if (usbChgActive) {
+-                string usbChgType = read_line(USB_CHG_TYPE);
+-                usingPps = (usbChgType.find("[PD_PPS]") != string::npos);
+-                ALOGD("%s charger connected", usingPps ? "PPS" : "USB");
+-            } else {
+-                usingPps = false;
+-            }
+-            if (wlsChgActive) {
+-                ALOGD("Wireless charger connected");
+-            }
+-            enableChgLimit = true;
+-            thread([this] {
+-                limitCharge();
+-            }).detach();
+-        } else {
+-            enableChgLimit = false;
+-            usingPps = false;
+-        }
+-    }
++        ++generation;
++        if (mStatus == BatteryStatus::CHARGING && !worker.joinable())
++            worker = std::thread([this] { limitCharge(); });
++    }
++    stateChanged.notify_one();
+     return ndk::ScopedAStatus::ok();
+-}
+\ No newline at end of file
++}
+--- a/charging/charging-control.h
++++ b/charging/charging-control.h
+@@ -3,30 +3,35 @@
+ #include <aidl/android/hardware/health/IHealth.h>
+ #include <aidl/android/hardware/health/IHealthInfoCallback.h>
+ #include <aidl/android/hardware/health/BnHealthInfoCallback.h>
+-#include <string.h>
++#include <condition_variable>
++#include <cstdint>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
+ 
+ using aidl::android::hardware::health::BatteryStatus;
+ using aidl::android::hardware::health::HealthInfo;
+-using aidl::android::hardware::health::IHealthInfoCallback;
+ using aidl::android::hardware::health::IHealth;
+ using aidl::android::hardware::health::BnHealthInfoCallback;
+-
+-using namespace std;
++using std::shared_ptr;
++using std::string;
+ 
+ class ChargeStatusListener : public BnHealthInfoCallback {
+ public:
+-    BatteryStatus mStatus;
+-    bool usbChgActive;
+-    bool usingPps;
+-    bool wlsChgActive;
+-    bool enableChgLimit;
++    ~ChargeStatusListener() override;
+     ndk::ScopedAStatus healthInfoChanged(const HealthInfo& info) override;
++
++private:
+     void limitCharge();
+-    int write_value(const char *file, const char *value);
+-    int write_value(const char *file, int value);
+-    string read_line(const char *file);
+-    int get_tzn(string sensor_name);
+-    int get_charge_temp();
+-    vector<int> get_charge_tempThresholds();
+-    vector<int> get_charge_voltLimits();
++    void updateLimit(uint64_t epoch);
++    bool current(uint64_t epoch);
++
++    std::mutex stateMutex;
++    std::condition_variable stateChanged;
++    std::thread worker;
++    BatteryStatus mStatus = BatteryStatus::UNKNOWN;
++    bool invalidSample = false;  // worker only; report once per invalid streak
++    bool stopping = false;
++    uint64_t generation = 0;
+ };
