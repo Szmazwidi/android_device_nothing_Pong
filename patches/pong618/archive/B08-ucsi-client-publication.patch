@@ -1,0 +1,66 @@
+--- a/usbcCLG11/ucsi_glink_qti.c
++++ b/usbcCLG11/ucsi_glink_qti.c
+@@ -301,6 +301,7 @@
+ {
+ 	struct pmic_glink_ucsi *ucsi = priv;
+ 	const struct pmic_glink_hdr *hdr = data;
++	unsigned long flags;
+ 
+ 	if (!data || len < sizeof(*hdr))
+ 		return -EINVAL;
+@@ -317,7 +318,11 @@
+ 		pmic_glink_ucsi_write_ack(ucsi, data, len);
+ 		break;
+ 	case UC_UCSI_USBC_NOTIFY_IND:
+-		schedule_work(&ucsi->notify_work);
++		/* Initial registration also reads the current connector indication. */
++		spin_lock_irqsave(&ucsi->state_lock, flags);
++		if (ucsi->client)
++			schedule_work(&ucsi->notify_work);
++		spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 		break;
+ 	}
+ 	return 0;
+@@ -330,8 +335,9 @@
+ 
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+ 	ucsi->pd_running = (state == PMIC_GLINK_STATE_UP);
++	if (ucsi->client)
++		schedule_work(&ucsi->register_work);
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+-	schedule_work(&ucsi->register_work);
+ }
+ 
+ static void pmic_glink_ucsi_destroy(void *data)
+@@ -356,6 +362,7 @@
+ 	struct pmic_glink_ucsi *ucsi;
+ 	struct device *dev = &pdev->dev;
+ 	struct pmic_glink_client_data client_data = {};
++	struct pmic_glink_client *client;
+ 	unsigned long flags;
+ 	int ret;
+ 
+@@ -431,15 +438,16 @@
+ 	client_data.priv = ucsi;
+ 	client_data.msg_cb = pmic_glink_ucsi_callback;
+ 	client_data.state_cb = pmic_glink_ucsi_state_cb;
+-	ucsi->client = pmic_glink_register_client(dev, &client_data);
+-	if (IS_ERR(ucsi->client))
+-		return PTR_ERR(ucsi->client);
+-
+-	/* Try now; if the ADSP channel is not up yet the state callback retries. */
++	/* The provider can report a state change before registration returns. */
++	ucsi->pd_running = true;
++	client = pmic_glink_register_client(dev, &client_data);
++	if (IS_ERR(client))
++		return PTR_ERR(client);
++
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+-	ucsi->pd_running = true;
++	ucsi->client = client;
++	schedule_work(&ucsi->register_work);
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+-	schedule_work(&ucsi->register_work);
+ 
+ 	return 0;
+ }

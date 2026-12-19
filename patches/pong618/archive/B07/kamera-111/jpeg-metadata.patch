@@ -1,0 +1,43 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+--- a/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
++++ b/app/src/main/java/org/lineageos/aperture/utils/StorageUtils.kt
+@@ -123,6 +123,7 @@
+         var published = false
+         try {
+             checkNotNull(resolver.openOutputStream(uri, "w")).use { it.write(jpeg) }
++            var orientation = ExifInterface.ORIENTATION_UNDEFINED
+             if (mirror || location != null) {
+                 checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { fd ->
+                     val exif = ExifInterface(fd.fileDescriptor)
+@@ -135,11 +136,31 @@
+                         exif.flipHorizontally()
+                     }
+                     if (location != null) exif.setGpsInfo(location)
++                    orientation = exif.getAttributeInt(
++                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED
++                    )
+                     exif.saveAttributes()
+                 }
+             }
+             checkNotNull(resolver.openInputStream(uri)).use {
+                 verifyMaximumJpeg(jpeg, it, mirror || location != null)
++            }
++            // The scan comparison skips APP1 after editing. Check the requested
++            // metadata on the pending row before publishing it, without logging it.
++            if (mirror || location != null) {
++                val saved = checkNotNull(resolver.openInputStream(uri)).use { ExifInterface(it) }
++                if (mirror || orientation in 1..8) {
++                    check(orientation in 1..8 &&
++                        saved.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) == orientation
++                    ) { "JPEG orientation changed" }
++                }
++                if (location != null) {
++                    val point = checkNotNull(saved.latLong) { "JPEG location missing" }
++                    // Allow rounding when EXIF converts degrees to DMS rationals.
++                    check(kotlin.math.abs(point[0] - location.latitude) <= 0.00001 &&
++                        kotlin.math.abs(point[1] - location.longitude) <= 0.00001
++                    ) { "JPEG location changed" }
++                }
+             }
+             values.clear()
+             values.put(MediaStore.MediaColumns.IS_PENDING, 0)

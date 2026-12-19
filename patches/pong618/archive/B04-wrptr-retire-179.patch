@@ -1,0 +1,89 @@
+Subject: [PATCH] drm/display: recheck retirement before a WR_PTR timeout polls DSI
+
+The IRQ can clear its status and retire the last frame after the last
+wait predicate, or while the waiter is acquiring the connector mutex.
+When CTL_START has cleared, recheck the same zero-count condition before
+starting a synchronous ESD probe. Keep already pending recovery ahead
+of the recheck. Skip synthetic retirement if the waiter already finished.
+Leave the idle timeout caller and every timeout value unchanged.
+
+Based on the Pong 6.18.66 input381 overlay after B04-panel-handoff-178.
+Local integration and boot observations by Szmazwidi with OpenAI Codex.
+Host regression only. Hardware attribution remains open.
+
+Co-authored-by: Szmazwidi <41992304+Szmazwidi@users.noreply.github.com>
+---
+--- a/display/msm/sde/sde_encoder_phys_cmd.c
++++ b/display/msm/sde/sde_encoder_phys_cmd.c
+@@ -852,7 +852,7 @@
+ 			frame_event);
+ 
+ 	/* check if panel is still sending TE signal or not */
+-	if (sde_connector_esd_status(phys_enc->connector))
++	if (sde_connector_esd_status(phys_enc->connector, NULL))
+ 		goto exit;
+ 
+ 	/* to avoid flooding, only log first time, and "dead" time */
+@@ -1999,7 +1999,14 @@
+ 			     start, atomic_read(&phys_enc->pending_retire_fence_cnt),
+ 			     atomic_read(&phys_enc->pending_kickoff_cnt), rd_us, timeout_ms);
+ 
+-		ret = (frame_pending || sde_connector_esd_status(phys_enc->connector)) ? ret : 0;
++		if (!frame_pending)
++			ret = sde_connector_esd_status(phys_enc->connector,
++					&phys_enc->pending_retire_fence_cnt);
++		if (ret > 0) {
++			/* The IRQ handled retirement. Do not consume a later fence. */
++			ret = 0;
++			goto done;
++		}
+ 
+ 		/*
+ 		 * There can be few cases of ESD where CTL_START is cleared but
+@@ -2028,6 +2035,7 @@
+ 			sde_encoder_helper_hw_fence_sw_override(phys_enc, ctl);
+ 	}
+ 
++done:
+ 	pr_info_once("PONG_WRPTR first_exit rc=%d retire=%d kick=%d\n", ret,
+ 		     atomic_read(&phys_enc->pending_retire_fence_cnt),
+ 		     atomic_read(&phys_enc->pending_kickoff_cnt));
+--- a/display/msm/sde/sde_connector.c
++++ b/display/msm/sde/sde_connector.c
+@@ -3745,7 +3745,7 @@
+ 	return e_topology_name[topology_idx].name;
+ }
+ 
+-int sde_connector_esd_status(struct drm_connector *conn)
++int sde_connector_esd_status(struct drm_connector *conn, const atomic_t *pending_retire)
+ {
+ 	struct sde_connector *sde_conn = NULL;
+ 	struct dsi_display *display;
+@@ -3766,6 +3766,11 @@
+ 		SDE_ERROR("ESD recovery already pending\n");
+ 		mutex_unlock(&sde_conn->lock);
+ 		return -ETIMEDOUT;
++	}
++	/* WR_PTR may have retired the frame while we waited for the lock. */
++	if (pending_retire && !atomic_read(pending_retire)) {
++		mutex_unlock(&sde_conn->lock);
++		return 1;
+ 	}
+ 	ret = sde_conn->ops.check_status(&sde_conn->base,
+ 					 sde_conn->display, true);
+--- a/display/msm/sde/sde_connector.h
++++ b/display/msm/sde/sde_connector.h
+@@ -1363,8 +1363,11 @@
+ /**
+  * sde_connector_esd_status - helper function to check te status
+  * @connector: Pointer to DRM connector object
+- */
+-int sde_connector_esd_status(struct drm_connector *connector);
++ * @pending_retire: WR_PTR retire count, NULL for an unconditional check
++ *
++ * Return: 1 if already retired, 0 on normal success, negative on failure.
++ */
++int sde_connector_esd_status(struct drm_connector *connector, const atomic_t *pending_retire);
+ 
+ const char *sde_conn_get_topology_name(struct drm_connector *conn,
+ 		struct msm_display_topology topology);

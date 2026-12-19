@@ -1,0 +1,25 @@
+--- a/frameworks/base/core/java/android/view/Choreographer.java
++++ b/frameworks/base/core/java/android/view/Choreographer.java
+@@ -274,8 +274,10 @@
+             accumulatedDelayNanos = 0;
+         }
+ 
+-        public boolean maxDelayReached() {
+-            return accumulatedDelayNanos >= MAX_BUFFER_STUFFING_DELAY_NS;
++        public boolean wouldExceedMaxDelay(long frameIntervalNanos) {
++            // Reserve the entire next vsync, including after a refresh rate change.
++            return frameIntervalNanos <= 0
++                    || frameIntervalNanos > MAX_BUFFER_STUFFING_DELAY_NS - accumulatedDelayNanos;
+         }
+     }
+ 
+@@ -1007,7 +1009,8 @@
+                     mBufferStuffingState.isRecovering = true;
+                 }
+ 
+-                if (bufferStuffingRecoveryThreshold() && mBufferStuffingState.maxDelayReached()) {
++                if (bufferStuffingRecoveryThreshold()
++                        && mBufferStuffingState.wouldExceedMaxDelay(vsyncEventData.frameInterval)) {
+                     Trace.instant(Trace.TRACE_TAG_VIEW,
+                             "buffer stuffed - max recovery delay reached");
+                 } else {

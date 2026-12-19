@@ -1,0 +1,94 @@
+--- a/minui/graphics.cpp
++++ b/minui/graphics.cpp
+@@ -452,6 +452,30 @@
+     pixel_format = PixelFormat::UNKNOWN;
+   }
+ 
++  const bool flush = !android::base::GetBoolProperty("ro.minui.no_initial_modset_flush", false);
++  std::unique_ptr<MinuiBackend> minui_backend;
++  GRSurface* draw = nullptr;
++  for (GraphicsBackend backend : backends) {
++    minui_backend = create_backend(backend);
++    if (!minui_backend) continue;
++    draw = minui_backend->Init();
++    if (flush) {
++      // Both buffers must be presentable before publishing this backend to the UI.
++      for (int i = 0; draw && i < 2; ++i) {
++        draw = minui_backend->Flip();
++      }
++    }
++    if (draw) break;
++  }
++  if (!draw) return -1;
++
++  gr_backend = minui_backend.release();
++  gr_draw = draw;
++
++  int overscan_percent = android::base::GetIntProperty("ro.minui.overscan_percent", 0);
++  overscan_offset_x = draw->width * overscan_percent / 100;
++  overscan_offset_y = draw->height * overscan_percent / 100;
++
+   int ret = gr_init_font("font", &gr_font);
+   if (ret != 0) {
+     printf("Failed to init font: %d, continuing graphic backend initialization without font file\n",
+@@ -461,39 +485,6 @@
+   if (ret != 0) {
+     printf("Failed to init menu font: %d. Falling back to system font\n", ret);
+     gr_font_menu = gr_font;
+-  }
+-
+-  std::unique_ptr<MinuiBackend> minui_backend;
+-  for (GraphicsBackend backend : backends) {
+-    minui_backend = create_backend(backend);
+-    if (!minui_backend) {
+-      printf("gr_init: minui_backend %d is a nullptr\n", backend);
+-      continue;
+-    }
+-    gr_draw = minui_backend->Init();
+-    if (gr_draw) break;
+-  }
+-
+-  if (!gr_draw) {
+-    return -1;
+-  }
+-
+-  gr_backend = minui_backend.release();
+-
+-  int overscan_percent = android::base::GetIntProperty("ro.minui.overscan_percent", 0);
+-  overscan_offset_x = gr_draw->width * overscan_percent / 100;
+-  overscan_offset_y = gr_draw->height * overscan_percent / 100;
+-
+-  bool no_initial_modset_flush =
+-      android::base::GetBoolProperty("ro.minui.no_initial_modset_flush", false);
+-
+-  if (!no_initial_modset_flush) {
+-    gr_flip();
+-    gr_flip();
+-    if (!gr_draw) {
+-      printf("gr_init: gr_draw becomes nullptr after gr_flip\n");
+-      return -1;
+-    }
+   }
+ 
+   std::string rotation_str =
+@@ -531,8 +522,18 @@
+   delete gr_backend;
+   gr_backend = nullptr;
+ 
+-  delete gr_font;
+-  gr_font = nullptr;
++  gr_draw = nullptr;
++
++  if (gr_font_menu && gr_font_menu != gr_font) {
++    res_free_surface(gr_font_menu->texture);
++    free(gr_font_menu);
++  }
++  gr_font_menu = nullptr;
++  if (gr_font) {
++    res_free_surface(gr_font->texture);
++    free(gr_font);
++    gr_font = nullptr;
++  }
+ }
+ 
+ int gr_fb_width() {

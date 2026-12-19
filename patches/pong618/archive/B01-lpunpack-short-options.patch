@@ -1,0 +1,13 @@
+diff --git a/partition_tools/lpunpack.cc b/partition_tools/lpunpack.cc
+index 696d3f2..6528f6b 100644
+--- a/partition_tools/lpunpack.cc
++++ b/partition_tools/lpunpack.cc
+@@ -112,7 +112,7 @@ int main(int argc, char* argv[]) {
+     std::vector<std::string> image_files;
+ 
+     int rv, index;
+-    while ((rv = getopt_long_only(argc, argv, "+p:sh", options, &index)) != -1) {
++    while ((rv = getopt_long_only(argc, argv, "+i:p:S:h", options, &index)) != -1) {
+         switch (rv) {
+             case 'h':
+                 usage(argc, argv);

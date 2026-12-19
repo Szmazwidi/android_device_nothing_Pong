@@ -1,0 +1,25 @@
+diff --git a/liblp/builder_test.cpp b/liblp/builder_test.cpp
+index f7938e0..d86c74e 100644
+--- a/liblp/builder_test.cpp
++++ b/liblp/builder_test.cpp
+@@ -475,10 +475,20 @@ TEST_F(BuilderTest, UpdateBlockDeviceInfo) {
+     EXPECT_EQ(new_info.alignment, 8192);
+     EXPECT_EQ(new_info.alignment_offset, 2048);
+ 
++    // A larger backing device fits, but growing the recorded size requires
++    // an explicit GrowBlockDevicesToLiveSize call.
+     new_info.size += 4096;
++    ASSERT_TRUE(builder->UpdateBlockDeviceInfo("super", new_info));
++    ASSERT_TRUE(builder->GetBlockDeviceInfo("super", &new_info));
++    EXPECT_EQ(new_info.size, 1024 * 1024);
++
++    // A smaller device cannot cover the geometry. Do not adopt its alignment.
++    new_info.size -= 4096;
++    new_info.alignment = 16384;
+     ASSERT_FALSE(builder->UpdateBlockDeviceInfo("super", new_info));
+     ASSERT_TRUE(builder->GetBlockDeviceInfo("super", &new_info));
+     EXPECT_EQ(new_info.size, 1024 * 1024);
++    EXPECT_EQ(new_info.alignment, 8192);
+ 
+     new_info.logical_block_size = 512;
+     ASSERT_TRUE(builder->UpdateBlockDeviceInfo("super", new_info));

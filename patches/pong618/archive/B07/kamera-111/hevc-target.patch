@@ -1,0 +1,41 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+--- a/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+@@ -47,6 +47,7 @@
+  */
+ @androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
+ public final class PongHighSpeed {
++    private static final int LOCAL_HEVC_BITRATE = 42_000_000;
+     private static final Size SIZE = new Size(3840, 2160);
+     private static final Range<Integer> FPS = new Range<>(120, 120);
+     private final ProcessCameraProvider provider;
+@@ -73,10 +74,16 @@
+                 || !Recorder.getSupportedVideoMimeTypes().contains(MediaFormat.MIMETYPE_VIDEO_HEVC)) {
+             throw new IllegalArgumentException("UHD120 HEVC unavailable");
+         }
+-        recorder = new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.UHD))
+-                .setVideoMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC).build();
+-        VideoOutput output = main.getEncoderProfilesProvider().hasProfile(
+-                CamcorderProfile.QUALITY_HIGH_SPEED_2160P) ? recorder : new LocalOutput(recorder, main);
++        boolean localProfile = !main.getEncoderProfilesProvider().hasProfile(
++                CamcorderProfile.QUALITY_HIGH_SPEED_2160P);
++        Recorder.Builder builder = new Recorder.Builder()
++                .setQualitySelector(QualitySelector.from(Quality.UHD))
++                .setVideoMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC);
++        // The resolver can fall back to a scaled 720p bitrate despite the local
++        // profile. Keep the two in sync without overriding a system UHD120 profile.
++        if (localProfile) builder.setTargetVideoEncodingBitRate(LOCAL_HEVC_BITRATE);
++        recorder = builder.build();
++        VideoOutput output = localProfile ? new LocalOutput(recorder, main) : recorder;
+         VideoCapture<VideoOutput> capture = new VideoCapture.Builder<>(output)
+                 .setMirrorMode(mirrorMode).build();
+         Preview preview = new Preview.Builder().build();
+@@ -137,7 +144,7 @@
+                             96000, 48000, 1, MediaCodecInfo.CodecProfileLevel.AACObjectLC)),
+                     Collections.singletonList(EncoderProfilesProxy.VideoProfileProxy.create(
+                             MediaRecorder.VideoEncoder.HEVC, MediaFormat.MIMETYPE_VIDEO_HEVC,
+-                            42000000, 120, 3840, 2160, -1, 8, 0, 0)));
++                            LOCAL_HEVC_BITRATE, 120, 3840, 2160, -1, 8, 0, 0)));
+         }
+ 
+         private boolean local(int quality) {

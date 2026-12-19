@@ -1,0 +1,126 @@
+--- a/minui/graphics.h
++++ b/minui/graphics.h
+@@ -42,6 +42,14 @@
+     return surface;
+   }
+ 
++  // Mark the frame, not the two empty page flips made by gr_init().
++  GRSurface* FlipForMainMenu() {
++    presenting_main_menu_ = true;
++    auto* surface = Flip();
++    presenting_main_menu_ = false;
++    return surface;
++  }
++
+   // Blank (or unblank) the default screen.
+   virtual void Blank(bool) = 0;
+ 
+@@ -59,6 +67,7 @@
+ 
+  protected:
+   bool initializing_flip_ = false;
++  bool presenting_main_menu_ = false;
+ };
+ 
+ #endif  // _GRAPHICS_H_
+--- a/minui/include/minui/minui.h
++++ b/minui/include/minui/minui.h
+@@ -133,6 +133,7 @@
+ GRRotation gr_touch_rotation();
+ 
+ void gr_flip();
++__attribute__((visibility("hidden"))) void gr_flip_main_menu();
+ __attribute__((visibility("hidden"))) void gr_poll_panel_health();
+ void gr_fb_blank(bool blank);
+ void gr_fb_blank(bool blank, int index);
+--- a/minui/graphics.cpp
++++ b/minui/graphics.cpp
+@@ -412,6 +412,10 @@
+ 
+ void gr_poll_panel_health() {
+   if (gr_backend) gr_backend->PollPanelHealth();
++}
++
++void gr_flip_main_menu() {
++  gr_draw = gr_backend->FlipForMainMenu();
+ }
+ 
+ void gr_flip() {
+--- a/minui/graphics_drm.h
++++ b/minui/graphics_drm.h
+@@ -79,6 +79,8 @@
+     uint32_t selected_mode{ 0 };
+   } drm[DRM_MAX];
+ 
++  __attribute__((visibility("hidden"))) void FinishMenuHandoff();
++  bool menu_handoff_done_ = false;
+   android::base::unique_fd panel_events_;
+   int drm_fd{ -1 };
+   DrmConnector active_display = DRM_MAIN;
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -591,7 +591,39 @@
+ 
+   if (initializing) LogStartupDrm("page flip complete");
+   current_drm->current_buffer = 1 - current_drm->current_buffer;
++  if (presenting_main_menu_ && !ongoing_flip && !initializing) FinishMenuHandoff();
+   return current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
++}
++
++void MinuiBackendDrm::FinishMenuHandoff() {
++  // Only a single Pong DSI panel owns this subscription. A real failure
++  // already handled during startup or by the idle poll consumes it.
++  if (menu_handoff_done_ || panel_events_ == -1 || active_display != DRM_MAIN ||
++      initial_flip_pending_ || HasMultipleConnectors()) {
++    return;
++  }
++  menu_handoff_done_ = true;
++  PollPanelHealth();
++  if (panel_events_ == -1) return;
++
++  // A splash handoff can leave colored lines despite successful flips and a
++  // valid power byte. Reprogram the main display once with the completed
++  // menu, retaining the event fd for the first periodic ESD check. Blank()
++  // would unsubscribe. current_buffer now belongs to the next draw.
++  auto& main = drm[DRM_MAIN];
++  auto& shown = main.GRSurfaceDrms[1 - main.current_buffer];
++  auto* id = &main.monitor_connector->connector_id;
++  LogStartupDrm(android::base::StringPrintf("menu handoff begin crtc=%u fb=%u",
++                                           main.monitor_crtc->crtc_id, shown->fb_id));
++  if (!DrmDisableCrtc(drm_fd, main.monitor_crtc)) {
++    LogStartupDrm("menu handoff disable failed");
++    return;
++  }
++  if (!DrmEnableCrtc(drm_fd, main.monitor_crtc, shown, id)) {
++    LogStartupDrm("menu handoff enable failed");
++    return;
++  }
++  LogStartupDrm("menu handoff complete");
+ }
+ 
+ void MinuiBackendDrm::PollPanelHealth() {
+--- a/recovery_ui/screen_ui.cpp
++++ b/recovery_ui/screen_ui.cpp
+@@ -1621,9 +1621,19 @@
+ 
+   CHECK(menu != nullptr);
+ 
+-  // Starts and displays the menu
+-  menu_ = std::move(menu);
+-  Redraw();
++  // Keep the first presentation and its scanout change under the same
++  // lock as the progress thread. Do not mark prompts, fastbootd or errors.
++  {
++    std::lock_guard<std::mutex> lg(updateMutex);
++    menu_ = std::move(menu);
++    if (!menu_only && show_text && !fastbootd_logo_enabled_ && current_icon_ == NO_COMMAND &&
++        menu_->IsMain()) {
++      draw_screen_locked();
++      gr_flip_main_menu();
++    } else {
++      update_screen_locked();
++    }
++  }
+ 
+   int selected = menu_->selection();
+   int chosen_item = -1;

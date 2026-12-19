@@ -1,0 +1,121 @@
+Subject: [PATCH] datarmnet: keep modem powersave requests out of suspend prepare
+
+Based on https://github.com/suvojeet-sengupta/redwood-6.12-kernel/commit/66b042de7d5456c4d04823d2013b11a1b120a26d
+Original-author: genie1997 <genie1997.dev@gmail.com>
+Local adaptation for Pong 6.18: per-port notifier, unchanged ABI layout,
+tracepoint definitions and existing idle workers. GPL-2.0-only.
+
+--- a/mobile1073/datarmnet/core/qmi_rmnet.c
++++ b/mobile1073/datarmnet/core/qmi_rmnet.c
+@@ -581,9 +581,6 @@
+ 	return bearer;
+ }
+ 
+-static int qmi_rmnet_pm_notify_cb(struct notifier_block *notifier,
+-		unsigned long pm_event, void *unused);
+-
+ #else
+ static inline void
+ qmi_rmnet_update_flow_map(struct rmnet_flow_map *itm,
+@@ -630,12 +627,6 @@
+ 			return -ENOMEM;
+ 
+ 		rmnet_init_qmi_pt(port, qmi);
+-		/* pm-register is only needed once when first client is setup
+-		 * and not per client
+-		 */
+-		((struct rmnet_port *)port)->dfc_pm_notifier.notifier_call
+-					 = qmi_rmnet_pm_notify_cb;
+-		register_pm_notifier(&(((struct rmnet_port *)port)->dfc_pm_notifier));
+ 	}
+ 
+ 	qmi->flag = tcm->tcm_ifindex;
+@@ -724,7 +715,6 @@
+ {
+ 	struct qmi_info *qmi = (struct qmi_info *)rmnet_get_qmi_pt(port);
+ 	struct tcmsg *tcm = (struct tcmsg *)tcm_pt;
+-	struct notifier_block *nb;
+ 	void *wda_data = NULL;
+ 	int rc = 0;
+ 
+@@ -758,8 +748,6 @@
+ 			if (qmi &&
+ 			    !qmi_rmnet_has_client(qmi) &&
+ 			    !qmi_rmnet_has_pending(qmi)) {
+-				nb = &(((struct rmnet_port *)port)->dfc_pm_notifier);
+-				unregister_pm_notifier(nb);
+ 				rmnet_reset_qmi_pt(port);
+ 				kfree(qmi);
+ 			}
+@@ -1238,57 +1226,11 @@
+ }
+ EXPORT_SYMBOL(qmi_rmnet_set_powersave_mode);
+ 
+-static int qmi_rmnet_pm_notify_cb(struct notifier_block *notifier,
+-		unsigned long pm_event, void *unused)
+-{
+-	struct qmi_info *qmi;
+-	struct rmnet_port *port;
+-	u8 num_bearers;
+-
+-	port = container_of(notifier, struct rmnet_port, dfc_pm_notifier);
+-	qmi = port->qmi_info;
+-
+-	trace_dfc_pm_event(pm_event);
+-	switch (pm_event) {
+-	case PM_SUSPEND_PREPARE:
+-		cancel_delayed_work_sync(&rmnet_work->work);
+-		if (!qmi->ps_enabled) {
+-			qmi->ps_ignore_grant = true;
+-			qmi->ps_enabled = true;
+-			rmnet_module_hook_aps_data_inactive();
+-			/* Needed Memory barrier */
+-			smp_mb();
+-
+-			num_bearers = sizeof(ps_bearer_id);
+-			memset(ps_bearer_id, 0, sizeof(ps_bearer_id));
+-			rmnet_prepare_ps_bearers(port, &num_bearers,
+-						 ps_bearer_id);
+-
+-			/* Enter powersave */
+-			if (dfc_qmap)
+-				dfc_qmap_set_powersave(1, num_bearers, ps_bearer_id);
+-			else
+-				qmi_rmnet_set_powersave_mode(port, 1,
+-							     num_bearers, ps_bearer_id);
+-
+-			if (rmnet_get_powersave_notif(port))
+-				qmi_rmnet_ps_on_notify(port);
+-
+-		}
+-		break;
+-	case PM_POST_SUSPEND:
+-		/* Clear the bit before enabling flow so pending packets
+-		 * can trigger the work again
+-		 */
+-		clear_bit(PS_WORK_ACTIVE_BIT, &qmi->ps_work_active);
+-		break;
+-	default:
+-		break;
+-	}
+-	return NOTIFY_DONE;
+-}
+-
+-
++/*
++ * Only the idle workers request powersave. Sending QMAP on rmnet_ctl
++ * from PM_SUSPEND_PREPARE would hold an IPA wakeup source during freeze.
++ * Leave pending work and its active bit paired across suspend.
++ */
+ static void qmi_rmnet_work_restart(void *port)
+ {
+ 	rcu_read_lock();
+@@ -1536,8 +1478,6 @@
+ 	rmnet_work_quit = true;
+ 	synchronize_rcu();
+ 
+-	unregister_pm_notifier(&(((struct rmnet_port *)port)->dfc_pm_notifier));
+-
+ 	rmnet_work_inited = false;
+ 	cancel_delayed_work_sync(&rmnet_work->work);
+ 	destroy_workqueue(rmnet_ps_wq);

@@ -1,0 +1,58 @@
+diff --git a/camera/camera-core/src/main/java/androidx/camera/core/imagecapture/FileUtil.java b/camera/camera-core/src/main/java/androidx/camera/core/imagecapture/FileUtil.java
+--- a/camera/camera-core/src/main/java/androidx/camera/core/imagecapture/FileUtil.java
++++ b/camera/camera-core/src/main/java/androidx/camera/core/imagecapture/FileUtil.java
+@@ -190,15 +190,27 @@
+                         ERROR_FILE_IO, "Failed to insert a MediaStore URI.", null);
+             }
+             copyTempFileToUri(file, uri, contentResolver);
+-        } catch (IOException | SecurityException e) {
++            updateUriPendingStatus(uri, contentResolver, NOT_PENDING);
++            return uri;
++        } catch (IOException | RuntimeException e) {
++            if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++                try {
++                    // A provider can commit the update before the reply is lost.
++                    // Never remove a published photo on an ambiguous response.
++                    int count = contentResolver.delete(uri,
++                            MediaStore.Images.Media.IS_PENDING + " = ?", new String[]{"1"});
++                    if (count < 0 || count > 1) {
++                        e.addSuppressed(new IOException("Unexpected pending cleanup count"));
++                    }
++                } catch (RuntimeException cleanup) {
++                    if (cleanup != e) {
++                        e.addSuppressed(cleanup);
++                    }
++                }
++            }
+             throw new ImageCaptureException(
+                     ERROR_FILE_IO, "Failed to write to MediaStore URI: " + uri, e);
+-        } finally {
+-            if (uri != null) {
+-                updateUriPendingStatus(uri, contentResolver, NOT_PENDING);
+-            }
+-        }
+-        return uri;
++        }
+     }
+ 
+     private static Uri copyFileToFile(@NonNull File source, @NonNull File target)
+@@ -247,14 +259,16 @@
+     }
+ 
+     /**
+-     * Removes IS_PENDING flag during the writing to {@link Uri}.
++     * Clears IS_PENDING only after closing the stream for {@link Uri}.
+      */
+     private static void updateUriPendingStatus(@NonNull Uri outputUri,
+-            @NonNull ContentResolver contentResolver, int isPending) {
++            @NonNull ContentResolver contentResolver, int isPending) throws IOException {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+             ContentValues values = new ContentValues();
+             setContentValuePendingFlag(values, isPending);
+-            contentResolver.update(outputUri, values, null, null);
++            if (contentResolver.update(outputUri, values, null, null) != 1) {
++                throw new IOException("Unconfirmed MediaStore publication");
++            }
+         }
+     }
+ 

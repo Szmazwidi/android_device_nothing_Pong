@@ -1,0 +1,99 @@
+Subject: [PATCH] power: keep a single ADPF reference per session and thread
+
+One client can submit the same TID more than once. Keep its first
+occurrence and preserve existing edges when replacing the thread list.
+Do not collapse different sessions or change admission or scheduler policy.
+
+Local change against Pong's pause/resume tree on 740e8d435e807bf742518f40f3086b4ea19acc11.
+Original SessionTaskMap by David Kimmel, 444d360de9e4856a14ee11057f3de095578643e5.
+SPDX-License-Identifier: Apache-2.0
+---
+diff --git a/power-libperfmgr/aidl/SessionTaskMap.cpp b/power-libperfmgr/aidl/SessionTaskMap.cpp
+--- a/power-libperfmgr/aidl/SessionTaskMap.cpp
++++ b/power-libperfmgr/aidl/SessionTaskMap.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <algorithm>
+ #include <sstream>
++#include <unordered_set>
+ 
+ namespace aidl {
+ namespace google {
+@@ -38,10 +39,8 @@
+ 
+     auto &sessEntry = mSessions[sessionId];
+     sessEntry.val = sessValPtr;
+-    sessEntry.linkedTasks = taskIds;
+-
+-    for (auto taskId : taskIds) {
+-        mTasks[taskId].push_back(sessValPtr);
++    if (!taskIds.empty()) {
++        return replace(sessionId, taskIds, nullptr, nullptr);
+     }
+     return true;
+ }
+@@ -237,34 +236,38 @@
+         return false;
+     }
+ 
+-    // Make copies of val and threads
+-    auto svTmp = itr->second.val;
+-    const auto previousTaskIds = itr->second.linkedTasks;
+-
+-    // Determine newly added threads
+-    if (addedThreads) {
+-        for (auto tid : taskIds) {
+-            auto taskSessItr = mTasks.find(tid);
+-            if (taskSessItr == mTasks.end()) {
++    // One edge per (session, tid), in first-occurrence order. Build the new
++    // list before touching linkedTasks, which can itself be the input.
++    auto &entry = itr->second;
++    std::vector<pid_t> next;
++    std::unordered_set<pid_t> pending;
++    for (auto tid : taskIds) {
++        if (pending.insert(tid).second) {
++            next.push_back(tid);
++        }
++    }
++
++    // Keep shared tasks and votes in place. Drop the task profile only
++    // when the last session using this thread has gone away.
++    for (auto tid : entry.linkedTasks) {
++        if (pending.erase(tid)) {
++            continue;
++        }
++        if (removeDeadTaskSessionMap(sessionId, tid) && removedThreads &&
++            mTasks.find(tid) == mTasks.end()) {
++            removedThreads->push_back(tid);
++        }
++    }
++    for (auto tid : next) {
++        if (pending.count(tid)) {
++            auto &sessions = mTasks[tid];
++            if (sessions.empty() && addedThreads) {
+                 addedThreads->push_back(tid);
+             }
+-        }
+-    }
+-
+-    // Remove session from mappings
+-    remove(sessionId);
+-    // Add session value and task mappings
+-    add(sessionId, *svTmp, taskIds);
+-
+-    // Determine completely removed threads
+-    if (removedThreads) {
+-        for (auto tid : previousTaskIds) {
+-            auto taskSessItr = mTasks.find(tid);
+-            if (taskSessItr == mTasks.end()) {
+-                removedThreads->push_back(tid);
+-            }
+-        }
+-    }
++            sessions.push_back(entry.val);
++        }
++    }
++    entry.linkedTasks = std::move(next);
+ 
+     return true;
+ }

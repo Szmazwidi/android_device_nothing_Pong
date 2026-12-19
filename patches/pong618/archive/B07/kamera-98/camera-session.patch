@@ -1,0 +1,153 @@
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 6f6d972d51..fd0180e20f 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -188,9 +188,6 @@ constexpr int32_t kInvalidDeviceId = -1;
+ // Set to keep track of logged service error events.
+ static std::set<std::string> sServiceErrorEventSet;
+ 
+-// Current camera package name
+-static std::string sCurrPackageName;
+-
+ CameraService::CameraService(
+         std::shared_ptr<CameraServiceProxyWrapper> cameraServiceProxyWrapper,
+         std::shared_ptr<AttributionAndPermissionUtils> attributionAndPermissionUtils) :
+@@ -1563,10 +1560,6 @@ Status CameraService::filterGetInfoErrorCode(status_t err) {
+     }
+ }
+ 
+-std::string CameraService::getCurrPackageName() {
+-    return sCurrPackageName;
+-}
+-
+ Status CameraService::makeClient(
+         const sp<CameraService>& cameraService, const sp<IInterface>& cameraCb,
+         const AttributionSourceState& clientAttribution, int callingPid, bool systemNativeClient,
+@@ -2603,8 +2596,6 @@ Status CameraService::connectHelper(const sp<CALLBACK>& cameraCb, const std::str
+     const std::string clientPackageName =
+             clientAttribution.packageName.value_or(kUnknownPackageName);
+ 
+-    sCurrPackageName = clientPackageName;
+-
+     {
+         // Acquire mServiceLock and prevent other clients from connecting
+         std::unique_ptr<AutoConditionLock> lock =
+diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
+index 3b6967b117..59f0a4dd2e 100644
+--- a/services/camera/libcameraservice/CameraService.h
++++ b/services/camera/libcameraservice/CameraService.h
+@@ -350,8 +350,6 @@ public:
+      */
+     bool isAutomotiveExteriorSystemCamera(const std::string& cameraId) const;
+ 
+-    static std::string getCurrPackageName();
+-
+     /////////////////////////////////////////////////////////////////////
+     // CameraClient functionality
+ 
+diff --git a/services/camera/libcameraservice/common/Camera2ClientBase.cpp b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
+index 854f695615..42e4a8cfeb 100644
+--- a/services/camera/libcameraservice/common/Camera2ClientBase.cpp
++++ b/services/camera/libcameraservice/common/Camera2ClientBase.cpp
+@@ -155,6 +155,12 @@ status_t Camera2ClientBase<TClientBase>::initializeImpl(TProviderPtr providerPtr
+         return res;
+     }
+ 
++#ifdef CAMERA_PACKAGE_NAME
++    // A shared device has no single owner. Never attribute all clients to the last opener.
++    if (!TClientBase::mSharedMode) {
++        mDevice->setSessionPackageName(TClientBase::getPackageName());
++    }
++#endif
+     res = mDevice->initialize(providerPtr, monitorTags);
+     if (res != OK) {
+         ALOGE("%s: Camera %s: unable to initialize device: %s (%d)",
+diff --git a/services/camera/libcameraservice/common/CameraDeviceBase.h b/services/camera/libcameraservice/common/CameraDeviceBase.h
+index 4dcd2d59e7..97cdb6aeb6 100644
+--- a/services/camera/libcameraservice/common/CameraDeviceBase.h
++++ b/services/camera/libcameraservice/common/CameraDeviceBase.h
+@@ -89,7 +89,16 @@ typedef std::unordered_map<int, SurfaceTransformMap> TransformationMap;
+  * camera HAL device versions >= 2.
+  */
+ class CameraDeviceBase : public virtual FrameProducer {
++  private:
++    std::string mSessionPackageName;
++
++  protected:
++    const std::string& getSessionPackageName() const { return mSessionPackageName; }
++
+   public:
++    // Set once on an exclusive device, before initialize() starts any workers.
++    void setSessionPackageName(const std::string& name) { mSessionPackageName = name; }
++
+     virtual ~CameraDeviceBase();
+ 
+     virtual IPCTransport getTransportType() const = 0;
+diff --git a/services/camera/libcameraservice/device3/Camera3Device.cpp b/services/camera/libcameraservice/device3/Camera3Device.cpp
+index c6839e09e5..9fc2ffaca3 100644
+--- a/services/camera/libcameraservice/device3/Camera3Device.cpp
++++ b/services/camera/libcameraservice/device3/Camera3Device.cpp
+@@ -2588,27 +2588,6 @@ status_t Camera3Device::configureStreamsLocked(int operatingMode,
+         return BAD_VALUE;
+     }
+ 
+-#ifdef CAMERA_PACKAGE_NAME
+-    sp<VendorTagDescriptor> vTags;
+-    sp<VendorTagDescriptorCache> vCache = VendorTagDescriptorCache::getGlobalVendorTagCache();
+-    if (vCache.get()) {
+-        const camera_metadata_t *metaBuffer = sessionParams.getAndLock();
+-        metadata_vendor_id_t vendorId = get_camera_metadata_vendor_id(metaBuffer);
+-        sessionParams.unlock(metaBuffer);
+-        vCache->getVendorTagDescriptor(vendorId, &vTags);
+-        uint32_t tag;
+-        if (CameraMetadata::getTagFromName(CAMERA_PACKAGE_NAME, vTags.get(), &tag)) {
+-            ALOGE("%s: Unable to get %s tag", __FUNCTION__, CAMERA_PACKAGE_NAME);
+-        } else {
+-            std::string pkgName = CameraService::getCurrPackageName();
+-            status_t res = const_cast<CameraMetadata&>(sessionParams).update(tag, String8(pkgName.c_str()));
+-            if (res) {
+-                ALOGE("%s: metadata update failed, res = %d", __FUNCTION__, res);
+-            }
+-        }
+-    }
+-#endif
+-
+     bool isConstrainedHighSpeed =
+             CAMERA_STREAM_CONFIGURATION_CONSTRAINED_HIGH_SPEED_MODE == operatingMode;
+ 
+@@ -2760,9 +2739,33 @@ status_t Camera3Device::configureStreamsLocked(int operatingMode,
+     // is not enabled but the HAL supports session specific hal buffer manager).
+ 
+     int64_t logId = mCameraServiceProxyWrapper->getCurrentLogIdForCamera(mId);
+-    const camera_metadata_t *sessionBuffer = sessionParams.getAndLock();
++    const CameraMetadata* halParams = &sessionParams;
++#ifdef CAMERA_PACKAGE_NAME
++    // Only the HAL copy carries the owner. Do not mutate the caller's parameters
++    // or feed the tag back into the request thread's session-change detection.
++    CameraMetadata taggedParams;
++    const auto& packageName = getSessionPackageName();
++    if (!packageName.empty() && mVendorTagId != CAMERA_METADATA_INVALID_VENDOR_ID &&
++            sessionParams.getVendorId() == mVendorTagId) {
++        auto cache = VendorTagDescriptorCache::getGlobalVendorTagCache();
++        sp<VendorTagDescriptor> tags;
++        uint32_t tag;
++        if (cache != nullptr && cache->getVendorTagDescriptor(mVendorTagId, &tags) == OK &&
++                tags != nullptr &&
++                CameraMetadata::getTagFromName(CAMERA_PACKAGE_NAME, tags.get(), &tag) == OK &&
++                tags->getTagType(tag) == TYPE_BYTE) {
++            taggedParams = sessionParams;
++            if (taggedParams.update(tag, String8(packageName.c_str())) == OK) {
++                halParams = &taggedParams;
++            } else {
++                ALOGW("%s: Failed to add %s", __FUNCTION__, CAMERA_PACKAGE_NAME);
++            }
++        }
++    }
++#endif
++    const camera_metadata_t *sessionBuffer = halParams->getAndLock();
+     res = mInterface->configureStreams(sessionBuffer, &config, bufferSizes, logId);
+-    sessionParams.unlock(sessionBuffer);
++    halParams->unlock(sessionBuffer);
+ 
+     if (res == BAD_VALUE) {
+         // HAL rejected this set of streams as unsupported, clean up config

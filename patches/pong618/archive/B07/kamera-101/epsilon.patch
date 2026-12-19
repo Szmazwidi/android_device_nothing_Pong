@@ -1,0 +1,74 @@
+--- a/CropPair.java
++++ b/CropPair.java
+@@ -31,22 +31,24 @@
+         if (parts.length != 2) throw new IllegalArgumentException("Expected crop@size");
+         Size output = Size.parseSize(parts[1]);
+         variant = parts[0];
+-        Rect crop;
+-        switch (variant) {
+-            case "default": crop = null; break;
+-            case "full": crop = new Rect(0, 0, w, h); break;
+-            case "horizontal": crop = new Rect(8, 0, w - 8, h); break;
+-            case "vertical": crop = new Rect(0, 6, w, h - 6); break;
+-            case "four_three": crop = new Rect(4, 3, w - 4, h - 3); break;
+-            case "near":
+-                crop = new Rect(0, 0, w, h);
+-                crop.inset(8, 6);
+-                break;
+-            case "center": crop = new Rect(w / 4, h / 4, w - w / 4, h - h / 4); break;
+-            default: throw new IllegalArgumentException("Unknown crop");
+-        }
+-        if (crop != null && !new Rect(0, 0, w, h).contains(crop))
+-            throw new IllegalArgumentException("Crop outside the active-relative coordinate system");
++        if (!keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO))
++            throw new IllegalStateException("Public zoom control missing");
++        final float epsilon = (float)(1.0d + 0.0001d);
++        android.util.Range<Float> range = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
++        if (range == null || !range.contains(1.0f) || !range.contains(epsilon))
++            throw new IllegalStateException("Zoom ratio out of range");
++        final Rect crop;
++        if ("epsilon".equals(variant)) {
++            int dx = (int)(0.5f * w / epsilon);
++            int dy = (int)(0.5f * h / epsilon);
++            crop = new Rect(w/2 - dx, h/2 - dy, w/2 + dx, h/2 + dy);
++            if (!crop.equals(new Rect(1, 1, w - 1, h - 1)))
++                throw new IllegalStateException("Wrong projection");
++        } else if ("ratio".equals(variant)) {
++            crop = null;
++        } else throw new IllegalArgumentException("Expected epsilon or ratio");
++        if (output.getWidth() != w || output.getHeight() != h)
++            throw new IllegalStateException("Unexpected maximum size");
+         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION);
+         List<Size> sizes = new ArrayList<>();
+         for (Size[] list : new Size[][] {map.getOutputSizes(ImageFormat.JPEG), map.getHighResolutionOutputSizes(ImageFormat.JPEG)})
+@@ -60,7 +62,9 @@
+                 CaptureRequest.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)) {
+             rig.cropTest = true;
+             rig.crop = crop;
+-            rig.unitZoom = keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO);
++            rig.unitZoom = true;
++            rig.requestZoom = crop == null ? epsilon : 1f;
++            entry.put("requested_zoom", rig.requestZoom);
+             return entry.put("capture", rig.capture(0, CaptureRequest.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION, false, false, false));
+         } catch (Exception e) {
+             return entry.put("capture", new JSONObject().put("status","exception").put("error",e.toString()));
+--- a/JpegSequenceProbe.java
++++ b/JpegSequenceProbe.java
+@@ -256,7 +256,7 @@
+         private final CompletableFuture<CameraDevice> device = new CompletableFuture<>();
+         private final CompletableFuture<CameraCaptureSession> session = new CompletableFuture<>();
+         private final Handler handler;
+-        Rect crop; boolean unitZoom, cropTest; CameraCharacteristics dngCharacteristics; java.io.File privateCache;
++        Rect crop; float requestZoom; boolean unitZoom, cropTest; CameraCharacteristics dngCharacteristics; java.io.File privateCache;
+ 
+         Rig(CameraManager manager, String id, Size size, int format, int... modes) throws Exception {
+             this(manager, id, size, format, modes, null);
+@@ -332,7 +332,7 @@
+                 request.set(CaptureRequest.SENSOR_PIXEL_MODE, mode);
+                 if (zslOff) request.set(CaptureRequest.CONTROL_ENABLE_ZSL, false);
+                 if (reader.getImageFormat() == ImageFormat.JPEG) request.set(CaptureRequest.JPEG_QUALITY, (byte) 85);
+-                if (unitZoom) request.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f);
++                if (unitZoom) request.set(CaptureRequest.CONTROL_ZOOM_RATIO, requestZoom);
+                 if (crop != null) request.set(CaptureRequest.SCALER_CROP_REGION, crop);
+                 request.addTarget(reader.getSurface());
+                 session.get().capture(request.build(), new CameraCaptureSession.CaptureCallback() {

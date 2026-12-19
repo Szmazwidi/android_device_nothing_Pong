@@ -1,0 +1,49 @@
+diff --git a/cnssCLS32/drivers/net/wireless/cnss2/power.c b/cnssCLS32/drivers/net/wireless/cnss2/power.c
+--- a/cnssCLS32/drivers/net/wireless/cnss2/power.c
++++ b/cnssCLS32/drivers/net/wireless/cnss2/power.c
+@@ -1129,6 +1129,7 @@
+ 			if (ret) {
+ 				cnss_pr_err("Failed to select wlan_en active state, err = %d\n",
+ 					    ret);
++				cnss_set_xo_clk_gpio_state(plat_priv, false);
+ 				goto out;
+ 			}
+ 
+@@ -1223,7 +1224,9 @@
+ 
+ 		if (wlan_en_state) {
+ 			cnss_pr_dbg("Reset WLAN_EN as BT got turned off during enable\n");
+-			cnss_select_pinctrl_state(plat_priv, false);
++			ret = cnss_select_pinctrl_state(plat_priv, false);
++			if (ret)
++				return ret;
+ 			wlan_en_state = 0;
+ 		}
+ 
+diff --git a/btCLS33/pwr/btpower.c b/btCLS33/pwr/btpower.c
+--- a/btCLS33/pwr/btpower.c
++++ b/btCLS33/pwr/btpower.c
+@@ -903,6 +903,7 @@
+ 			rc = gpio_direction_output(bt_reset_gpio, 1);
+ 			if (rc) {
+ 				pr_err("%s: Unable to set direction\n", __func__);
++				btpower_set_xo_clk_gpio_state(false);
+ 				return rc;
+ 			}
+ 			power_src.platform_state[BT_RESET_GPIO] =
+@@ -936,6 +937,7 @@
+ 			rc = gpio_direction_output(bt_reset_gpio, 1);
+ 			if (rc) {
+ 				pr_err("%s: Unable to set direction\n", __func__);
++				btpower_set_xo_clk_gpio_state(false);
+ 				return rc;
+ 			}
+ 			power_src.platform_state[BT_RESET_GPIO] =
+@@ -953,6 +955,7 @@
+ 			rc = gpio_direction_output(bt_reset_gpio, 1);
+ 			if (rc) {
+ 				pr_err("%s: Unable to set direction\n", __func__);
++				btpower_set_xo_clk_gpio_state(false);
+ 				return rc;
+ 			}
+ 			power_src.platform_state[BT_RESET_GPIO] =

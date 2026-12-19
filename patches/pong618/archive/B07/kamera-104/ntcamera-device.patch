@@ -1,0 +1,103 @@
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -4,6 +4,9 @@
+ # SPDX-License-Identifier: Apache-2.0
+ #
+ 
++from pathlib import Path
++
++from extract_utils.elf import file_needs_lib
+ from extract_utils.fixups_blob import (
+     blob_fixup,
+     blob_fixups_user_type,
+@@ -91,7 +94,10 @@
+         .add_needed('libcodec2_shim.so'),
+     ('vendor/lib64/libqcrilNr.so', 'vendor/lib64/libril-db.so'): blob_fixup()
+         .binary_regex_replace(rb'persist\.vendor\.radio\.poweron_opt', b'persist.vendor.radio.poweron_ign'),
+-    ('vendor/lib64/libntcamallocator.so', 'vendor/lib64/vendor.noth.hardware.camera-service-impl.so'): blob_fixup()
++    # Use the camera capacity profile shipped on Pong.
++    'vendor/etc/init/vendor.noth.hardware.camera-service.rc': blob_fixup()
++        .regex_replace(r'(?m)^([ \t]*task_profiles[ \t]+)NtCamAlgoCapacity$', r'\1CameraServiceCapacity'),
++    'vendor/lib64/libntcamallocator.so': blob_fixup()
+         .add_needed('libui_shim.so'),
+     # Keep both Nothing postproc users on the same factory HIDL ABI.
+     # An equal-size SONAME keeps .dynstr and .dynsym in their read-only load.
+@@ -131,7 +137,62 @@
+ }  # fmt: skip
+ 
+ 
++def write_nt_camera_service(ctx):
++    # Keep the factory implementation and its RELRO intact. The vendor
++    # allocator already brings in LineageOS libui_shim. Declare the real
++    # symbol provider for Soong and stop if this runtime path changes.
++    libdir = Path(module.vendor_path) / 'proprietary/vendor/lib64'
++    chain = (
++        'vendor.noth.hardware.camera-service-impl.so',
++        'libntcamcore.so',
++        'libntcamallocator.so',
++        'libui_shim.so',
++    )
++    for owner, provider in zip(chain, chain[1:]):
++        if not file_needs_lib(str(libdir / owner), provider):
++            raise ValueError(f'Pong camera requires {owner} -> {provider}')
++    ctx.bp_out.write("""
++cc_prebuilt_library_shared {
++    name: "vendor.noth.hardware.camera-service-impl",
++    owner: "nothing",
++    strip: {
++        none: true,
++    },
++    target: {
++        android_arm64: {
++            srcs: [
++                "proprietary/vendor/lib64/vendor.noth.hardware.camera-service-impl.so",
++            ],
++            shared_libs: [
++                "libui_shim",
++                "libc++",
++                "libcutils",
++                "liblog",
++                "libsync",
++                "libcamera_metadata",
++                "libutils",
++                "libui",
++                "libbase",
++                "libhidlbase",
++                "libbinder_ndk",
++                "libntcamcore",
++                "libntcamcommonutils",
++                "vendor.noth.hardware.camera-V1-ndk_platform",
++                "libc",
++                "libm",
++                "libdl",
++            ],
++        },
++    },
++    compile_multilib: "64",
++    prefer: true,
++    soc_specific: true,
++}
++""")
++
++
+ def write_camera_extensions(ctx, _packages_ctx):
++    write_nt_camera_service(ctx)
+     # The AOSP advanced sample has the same module name as the stock JAR.
+     # Keep the filename referenced by system_ext/etc/permissions unchanged.
+     ctx.bp_out.write("""
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -739,6 +739,13 @@
+ vendor/lib64/vendor.qti.hardware.camera.postproc@1.0-service-impl.so|2512413bd9e9d0253a4a1da10677443ffc47c241|53bbc62a5e86bf7dee84b82dc0078f59c1443ff3
+ vendor/lib64/vendor.qti.hardware.camera.postproc@1.0.so:vendor/lib64/vendor.qti.camera.postproc@1.0-pong-oem.so|ba60b05672367a92cabf4fe01adedbc6169391ee|0d330f910de1c8c3e119e1035d33c3ccbdc6fd66
+ 
++# Camera - Nothing AIDL, Pong B4.1-261014-1615
++vendor/bin/hw/vendor.noth.hardware.camera-service|9689cdc7e388c62babb499d0b54f06b28d84aed4
++vendor/etc/init/vendor.noth.hardware.camera-service.rc|5aa9902b2a887cda309fb8a879fb0e3d6ee59458|cb60800dca87dc1e815f59ecbcf92759982680e0
++vendor/etc/vintf/manifest/vendor.noth.hardware.camera-service.xml|311b96cc634b622c48b814627c538aa89f1b354b
++vendor/lib64/vendor.noth.hardware.camera-V1-ndk_platform.so|907adf2f924c511b316bf7ed248119996fcbceb5
++vendor/lib64/vendor.noth.hardware.camera-service-impl.so;EXTRACT_ONLY|457972aaa002ffe2a242d9f4d88f67e1d625f108
++
+ # Camera firmware
+ vendor/firmware/CAMERA_ICP.b00|4e74bc14223a4ef4dfa13a3453d13cd10c7d7079
+ vendor/firmware/CAMERA_ICP.b01|32ed36a3bc882e05510d88f3e61ea71eb67fc7e2

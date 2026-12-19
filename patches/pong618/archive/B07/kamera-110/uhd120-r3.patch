@@ -1,0 +1,567 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -49,6 +49,7 @@
+ import androidx.camera.core.resolutionselector.AspectRatioStrategy
+ import androidx.camera.core.resolutionselector.ResolutionSelector
+ import androidx.camera.extensions.ExtensionMode
++import androidx.camera.lifecycle.ProcessCameraProvider
+ import androidx.camera.video.Quality
+ import androidx.camera.video.QualitySelector
+ import androidx.camera.video.VideoRecordEvent
+@@ -148,6 +149,7 @@
+ import org.lineageos.aperture.utils.ExifUtils
+ import org.lineageos.aperture.utils.GoogleLensUtils
+ import org.lineageos.aperture.utils.PermissionsManager
++import org.lineageos.aperture.utils.PongHighSpeed
+ import org.lineageos.aperture.utils.PongJpegSession
+ import org.lineageos.aperture.utils.ShortcutsUtils
+ import org.lineageos.aperture.utils.StorageUtils
+@@ -163,6 +165,15 @@
+ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+     // View models
+     private val viewModel by viewModels<CameraViewModel>()
++    private var highSpeedSession: PongHighSpeed? = null
++    private var cameraOptionsJob: Job? = null
++
++    private fun releaseHighSpeed() {
++        val session = highSpeedSession ?: return
++        highSpeedSession = null
++        viewModel.highSpeed.compareAndSet(session, null)
++        session.close()
++    }
+ 
+     // Views
+     private val aspectRatioButton by lazy { findViewById<Button>(R.id.aspectRatioButton) }
+@@ -254,7 +265,15 @@
+                 }
+ 
+                 is ZoomGestureDetector.ZoomEvent.Move -> {
+-                    viewModel.cameraController.onPinchToZoom(it.incrementalScaleFactor)
++                    val camera = highSpeedSession?.camera
++                    if (camera == null) {
++                        viewModel.cameraController.onPinchToZoom(it.incrementalScaleFactor)
++                    } else {
++                        camera.cameraInfo.zoomState.value?.let { zoom ->
++                            val ratio = zoom.zoomRatio * it.incrementalScaleFactor
++                            camera.cameraControl.setZoomRatio(ratio.coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio))
++                        }
++                    }
+                     handler.removeMessages(MSG_ON_PINCH_TO_ZOOM)
+                     handler.sendMessageDelayed(handler.obtainMessage(MSG_ON_PINCH_TO_ZOOM), 500)
+                 }
+@@ -509,7 +528,9 @@
+         }
+ 
+         zoomLevel.onProgressChangedByUser = {
+-            viewModel.cameraController.setLinearZoom(it)
++            val control = highSpeedSession?.camera?.cameraControl
++            if (control == null) viewModel.cameraController.setLinearZoom(it)
++            else control.setLinearZoom(it)
+         }
+         zoomLevel.textFormatter = {
+             "%.1fx".format(viewModel.zoomState.value?.zoomRatio)
+@@ -756,10 +777,13 @@
+ 
+     override fun onPause() {
+         maximumJob?.cancel()
++        viewModel.interruptVideo()
+         super.onPause()
+     }
+ 
+     override fun onDestroy() {
++        cameraOptionsJob?.cancel()
++        releaseHighSpeed()
+         // Detach CameraController from ScreenFlashView
+         screenFlashView.setController(null)
+ 
+@@ -790,6 +814,11 @@
+             viewModel.event.collect { event ->
+                 when (event) {
+                     is Event.NoCamera -> noCamera()
++
++                    is Event.VideoStartFailed -> {
++                        startShutterAnimation(ShutterAnimation.VideoEnd)
++                        Toast.makeText(this@CameraActivity, R.string.error_stream_config, Toast.LENGTH_SHORT).show()
++                    }
+ 
+                     is Event.ShowForceTorchHelp -> if (!forceTorchSnackbar.isShownOrQueued) {
+                         forceTorchSnackbar.show()
+@@ -835,6 +864,8 @@
+ 
+         launch {
+             viewModel.cameraConfiguration.collectLatest { cameraConfiguration ->
++                // A short trip to the background may precede Recorder.Finalize.
++                viewModel.cameraState.first { it == CameraState.IDLE }
+                 bindCameraUseCases(cameraConfiguration)
+             }
+         }
+@@ -1604,7 +1635,16 @@
+         previewBlurView.freeze()
+         previewBlurView.isVisible = true
+ 
+-        // Unbind previous use cases
++        cameraOptionsJob?.cancel()
++        // Interop options belong to CameraControl and survive unbinding. In particular
++        // a regular [60,60] overrides both the high-speed preview and recording ranges.
++        val uhd120 = cameraConfiguration is CameraConfiguration.Video && PongHighSpeed.requested(
++            cameraConfiguration.camera.cameraId,
++            cameraConfiguration.videoQuality,
++            cameraConfiguration.videoFrameRate?.value ?: 0,
++        )
++        if (uhd120) viewModel.cameraController.camera2CameraControl?.clearCaptureRequestOptions()
++        releaseHighSpeed()
+         viewModel.cameraController.unbind()
+ 
+         // Hide grid until preview is ready
+@@ -1627,6 +1667,35 @@
+                 cameraConfiguration.extensionMode
+             }) not supported by camera ${cameraConfiguration.camera.cameraId}"
+         }
++
++        if (cameraConfiguration is CameraConfiguration.Video && uhd120) {
++            viewFinder.controller = null
++            try {
++                require(cameraConfiguration.videoDynamicRange == VideoDynamicRange.SDR)
++                val provider = ProcessCameraProvider.getInstance(this)
++                // CameraRepository already enumerated this provider before this point.
++                check(provider.isDone)
++                val mirror = if (cameraConfiguration.videoMirrorMode == VideoMirrorMode.ON) {
++                    MirrorMode.MIRROR_MODE_ON
++                } else {
++                    MirrorMode.MIRROR_MODE_OFF
++                }
++                val session = PongHighSpeed(provider.get(), this, viewFinder, mirror)
++                highSpeedSession = session
++                viewModel.highSpeed.value = session
++                viewModel.setExposureCompensationLevel(0.5f)
++            } catch (e: Exception) {
++                if (e !is IllegalArgumentException && e !is IllegalStateException &&
++                    e !is java.util.concurrent.ExecutionException && e !is UnsupportedOperationException
++                ) throw e
++                Log.w(LOG_TAG, "UHD120 unavailable, restoring regular video", e)
++                releaseHighSpeed()
++                viewModel.useRegularVideo(cameraConfiguration)
++                Toast.makeText(this, R.string.error_other_recoverable_error, Toast.LENGTH_SHORT).show()
++            }
++            return
++        }
++        if (viewFinder.controller == null) viewFinder.controller = viewModel.cameraController
+ 
+         // Initialize the use case we want and set its properties
+         val cameraUseCases = when (cameraConfiguration) {
+@@ -1768,7 +1837,7 @@
+         viewModel.cameraController.bindToLifecycle(this)
+ 
+         // Wait for camera to be ready
+-        lifecycleScope.launch {
++        cameraOptionsJob = lifecycleScope.launch {
+             viewModel.cameraController.initializationFuture.await()
+ 
+             val camera2CameraControl = viewModel.cameraController.camera2CameraControl ?: run {
+diff --git a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+--- a/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
++++ b/app/src/main/java/org/lineageos/aperture/viewmodels/CameraViewModel.kt
+@@ -30,6 +30,7 @@
+ import androidx.core.animation.addListener
+ import androidx.core.content.ContextCompat
+ import androidx.core.location.LocationRequestCompat
++import androidx.core.util.Consumer
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.asFlow
+ import androidx.lifecycle.viewModelScope
+@@ -80,6 +81,7 @@
+ import org.lineageos.aperture.models.EdgeMode
+ import org.lineageos.aperture.models.Event
+ import org.lineageos.aperture.models.FlashMode
++import org.lineageos.aperture.models.FrameRate
+ import org.lineageos.aperture.models.GridMode
+ import org.lineageos.aperture.models.HardwareKey
+ import org.lineageos.aperture.models.HotPixelMode
+@@ -93,6 +95,7 @@
+ import org.lineageos.aperture.qr.QrImageAnalyzer
+ import org.lineageos.aperture.repositories.CameraRepository
+ import org.lineageos.aperture.utils.CameraSoundsUtils
++import org.lineageos.aperture.utils.PongHighSpeed
+ import org.lineageos.aperture.utils.StorageUtils
+ import java.io.ByteArrayOutputStream
+ import java.util.concurrent.ExecutorService
+@@ -142,6 +145,24 @@
+      * CameraX's [LifecycleCameraController].
+      */
+     val cameraController = LifecycleCameraController(applicationContext)
++    val highSpeed = MutableStateFlow<PongHighSpeed?>(null)
++    private var startGeneration = 0
++
++    // A failed high-speed bind must not feed [120,120] to a regular UHD request.
++    fun useRegularVideo(config: CameraConfiguration.Video) {
++        val supported = config.camera.supportedVideoQualities[config.videoQuality]?.supportedFrameRates.orEmpty()
++        val rate = listOf(FrameRate.FPS_60, FrameRate.FPS_30, FrameRate.FPS_24).firstOrNull {
++            it in supported
++        }
++        if (_cameraConfiguration.compareAndSet(config, config.copy(videoFrameRate = rate))) {
++            preferencesRepository.videoFrameRate.value = rate
++        }
++    }
++
++    fun interruptVideo() {
++        startGeneration++
++        if (highSpeed.value != null) videoRecording.value?.stop()
++    }
+ 
+     /**
+      * Mutex used to rebind the camera.
+@@ -489,8 +510,10 @@
+     /**
+      * The current zoom state.
+      */
+-    val zoomState = cameraController.zoomState.asFlow()
+-        .flowOn(Dispatchers.IO)
++    @OptIn(ExperimentalCoroutinesApi::class)
++    val zoomState = highSpeed.flatMapLatest { binding ->
++        (binding?.camera?.cameraInfo?.zoomState ?: cameraController.zoomState).asFlow()
++    }
+         .stateIn(
+             viewModelScope,
+             started = SharingStarted.WhileSubscribed(),
+@@ -925,16 +948,20 @@
+     init {
+         viewModelScope.launch {
+             launch {
+-                flashMode.collectLatest { flashMode ->
+-                    cameraController.flashMode = flashMode
+-                }
++                combine(flashMode, highSpeed) { mode, binding -> mode to binding }
++                    .collectLatest { (mode, binding) ->
++                        if (binding == null) {
++                            cameraController.flashMode = mode
++                        } else {
++                            binding.camera.cameraControl.enableTorch(mode == FlashMode.TORCH)
++                        }
++                    }
+             }
+ 
+             launch {
+                 exposureCompensationIndex.collectLatest { exposureCompensationIndex ->
+-                    cameraController.cameraControl?.setExposureCompensationIndex(
+-                        exposureCompensationIndex
+-                    )
++                    (highSpeed.value?.camera?.cameraControl ?: cameraController.cameraControl)
++                        ?.setExposureCompensationIndex(exposureCompensationIndex)
+                 }
+             }
+ 
+@@ -1168,15 +1195,21 @@
+ 
+     fun captureVideo() {
+         if (cameraState.value != CameraState.IDLE) {
+-            if (cameraController.isRecording) {
+-                // Stop the current recording session.
+-                videoRecording.value?.stop()
+-            }
++            // The high-speed Recorder is not owned by CameraController.
++            videoRecording.value?.stop()
+             return
+         }
+ 
+         // The permission can change while the self-timer is running. Stop remains available.
+         if (needsMicrophonePermission()) return
++
++        val config = _cameraConfiguration.value as? CameraConfiguration.Video ?: return
++        val binding = highSpeed.value
++        if (PongHighSpeed.requested(
++                config.camera.cameraId, config.videoQuality, config.videoFrameRate?.value ?: 0
++            ) != (binding != null)
++        ) return
++        val generation = startGeneration
+ 
+         // Disallow state changes while we are about to prepare for recording video
+         cameraState.value = CameraState.PRE_RECORDING_VIDEO
+@@ -1197,21 +1230,14 @@
+         viewModelScope.launch {
+             delay(delayTime)
+ 
+-            if (needsMicrophonePermission()) {
++            if (needsMicrophonePermission() || generation != startGeneration ||
++                binding !== highSpeed.value || config !== _cameraConfiguration.value
++            ) {
+                 cameraState.value = CameraState.IDLE
++                emitEvent(Event.VideoStartFailed)
+                 return@launch
+             }
+-            // Configure audio only at the start of an authorized recording.
+-            val videoAudioConfig = if (videoMicMode.value) {
+-                AudioConfig.create(true)
+-            } else {
+-                AudioConfig.AUDIO_DISABLED
+-            }
+-            videoRecording.value = cameraController.startRecording(
+-                outputOptions,
+-                videoAudioConfig,
+-                cameraExecutor,
+-            ) {
++            val listener = Consumer<VideoRecordEvent> {
+                 viewModelScope.launch {
+                     videoRecordEvent.emit(it)
+                 }
+@@ -1246,6 +1272,26 @@
+                     }
+                 }
+             }
++            // Dispatch on main so a fast Finalize cannot precede storing the Recording.
++            val executor = ContextCompat.getMainExecutor(applicationContext)
++            try {
++                videoRecording.value = if (binding != null) {
++                    val pending = binding.recorder.prepareRecording(applicationContext, outputOptions)
++                    if (videoMicMode.value) pending.withAudioEnabled()
++                    pending.start(executor, listener)
++                } else {
++                    val audio = if (videoMicMode.value) AudioConfig.create(true) else AudioConfig.AUDIO_DISABLED
++                    cameraController.startRecording(outputOptions, audio, executor, listener)
++                }
++            } catch (e: RuntimeException) {
++                if (e !is IllegalStateException && e !is IllegalArgumentException && e !is SecurityException) {
++                    throw e
++                }
++                Log.w(LOG_TAG, "Recorder rejected start", e)
++                videoRecording.value = null
++                cameraState.value = CameraState.IDLE
++                emitEvent(Event.VideoStartFailed)
++            }
+         }
+     }
+ 
+@@ -1556,19 +1602,23 @@
+      * @param zoomRatio The zoom ratio to apply
+      */
+     fun smoothZoom(zoomRatio: Float) {
++        val zoomState = zoomState.value ?: return
++        val binding = highSpeed.value
+         val acquired = zoomGestureMutex.tryLock()
+         if (!acquired) {
+             return
+         }
+-
+-        val zoomState = zoomState.value ?: return
+ 
+         ValueAnimator.ofFloat(
+             zoomState.zoomRatio,
+             zoomRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+         ).apply {
+             addUpdateListener {
+-                cameraController.setZoomRatio(it.animatedValue as Float)
++                if (binding === highSpeed.value) {
++                    val ratio = it.animatedValue as Float
++                    if (binding != null) binding.camera.cameraControl.setZoomRatio(ratio)
++                    else cameraController.setZoomRatio(ratio)
++                }
+             }
+             addListener(
+                 onEnd = {
+diff --git a/app/src/main/java/org/lineageos/aperture/models/Event.kt b/app/src/main/java/org/lineageos/aperture/models/Event.kt
+--- a/app/src/main/java/org/lineageos/aperture/models/Event.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/Event.kt
+@@ -18,6 +18,9 @@
+      * No camera is available on the device, the app should close.
+      */
+     data object NoCamera : Event
++
++    /** The recorder rejected start before producing a Finalize event. */
++    data object VideoStartFailed : Event
+ 
+     /**
+      * Show the force torch introduction.
+diff --git a/app/Android.bp b/app/Android.bp
+--- a/app/Android.bp
++++ b/app/Android.bp
+@@ -13,6 +13,7 @@
+     srcs: [
+         "src/main/java/**/*.kt",
+         "src/main/java/org/lineageos/aperture/utils/PongJpegSession.java",
++        "src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java",
+     ],
+     resource_dirs: ["src/main/res"],
+     manifest: "src/main/AndroidManifest.xml",
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongHighSpeed.java
+@@ -0,0 +1,178 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++package org.lineageos.aperture.utils;
++
++import android.media.CamcorderProfile;
++import android.media.MediaCodecInfo;
++import android.media.MediaFormat;
++import android.media.MediaRecorder;
++import android.os.Build;
++import android.util.Range;
++import android.util.Size;
++
++import androidx.camera.camera2.interop.Camera2CameraInfo;
++import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
++import androidx.camera.core.Camera;
++import androidx.camera.core.CameraInfo;
++import androidx.camera.core.Preview;
++import androidx.camera.core.SurfaceRequest;
++import androidx.camera.core.impl.CameraInfoInternal;
++import androidx.camera.core.impl.EncoderProfilesProvider;
++import androidx.camera.core.impl.EncoderProfilesProxy;
++import androidx.camera.core.impl.ForwardingCameraInfo;
++import androidx.camera.core.impl.Observable;
++import androidx.camera.core.impl.Timebase;
++import androidx.camera.lifecycle.ProcessCameraProvider;
++import androidx.camera.video.EncoderProfilesResolver;
++import androidx.camera.video.HighSpeedVideoSessionConfig;
++import androidx.camera.video.MediaSpec;
++import androidx.camera.video.Quality;
++import androidx.camera.video.QualitySelector;
++import androidx.camera.video.Recorder;
++import androidx.camera.video.StreamInfo;
++import androidx.camera.video.VideoCapabilities;
++import androidx.camera.video.VideoCapture;
++import androidx.camera.video.VideoOutput;
++import androidx.camera.view.PreviewView;
++import androidx.lifecycle.LifecycleOwner;
++
++import java.util.Collections;
++
++/**
++ * CameraController rejects HighSpeedVideoSessionConfig. Only the Pong rear UHD120
++ * mode uses the provider directly. The same PreviewView and Recorder handle the
++ * viewfinder and video for the lifetime of this binding.
++ */
++@androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
++public final class PongHighSpeed {
++    private static final Size SIZE = new Size(3840, 2160);
++    private static final Range<Integer> FPS = new Range<>(120, 120);
++    private final ProcessCameraProvider provider;
++    private final HighSpeedVideoSessionConfig session;
++    public final Camera camera;
++    public final Recorder recorder;
++
++    public static boolean requested(String id, Quality quality, int fps) {
++        return "Pong".equals(Build.DEVICE) && "0".equals(id) && quality == Quality.UHD && fps == 120;
++    }
++
++    public PongHighSpeed(ProcessCameraProvider provider, LifecycleOwner owner,
++            PreviewView view, int mirrorMode) {
++        this.provider = provider;
++        CameraInfoInternal main = null;
++        for (CameraInfo info : provider.getAvailableCameraInfos()) {
++            if (info instanceof CameraInfoInternal && "0".equals(Camera2CameraInfo.from(info).getCameraId())) {
++                main = (CameraInfoInternal) info;
++                break;
++            }
++        }
++        if (!"Pong".equals(Build.DEVICE) || main == null || !main.isHighSpeedSupported()
++                || !main.getSupportedHighSpeedResolutionsFor(FPS).contains(SIZE)
++                || !Recorder.getSupportedVideoMimeTypes().contains(MediaFormat.MIMETYPE_VIDEO_HEVC)) {
++            throw new IllegalArgumentException("UHD120 HEVC unavailable");
++        }
++        recorder = new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.UHD))
++                .setVideoMimeType(MediaFormat.MIMETYPE_VIDEO_HEVC).build();
++        VideoOutput output = main.getEncoderProfilesProvider().hasProfile(
++                CamcorderProfile.QUALITY_HIGH_SPEED_2160P) ? recorder : new LocalOutput(recorder, main);
++        VideoCapture<VideoOutput> capture = new VideoCapture.Builder<>(output)
++                .setMirrorMode(mirrorMode).build();
++        Preview preview = new Preview.Builder().build();
++        preview.setSurfaceProvider(view.getSurfaceProvider());
++        session = new HighSpeedVideoSessionConfig.Builder(capture).setPreview(preview)
++                .setFrameRateRange(FPS).setSlowMotionEnabled(false).build();
++        try {
++            camera = provider.bindToLifecycle(owner, main.getCameraSelector(), session);
++            if (!provider.isBound(session) || capture.getAttachedStreamSpec() == null
++                    || !SIZE.equals(capture.getAttachedStreamSpec().getResolution())
++                    || !FPS.equals(capture.getAttachedStreamSpec().getExpectedFrameRateRange())) {
++                throw new IllegalStateException("UHD120 negotiation failed");
++            }
++        } catch (RuntimeException failure) {
++            close();
++            throw failure;
++        }
++    }
++
++    public void close() {
++        if (provider.isBound(session)) provider.unbind(session);
++    }
++
++    // Some Pong builds expose the sensor mode, but omit the corresponding
++    // camcorder profile. Supply only the missing entries to this recorder.
++    // These are the locally qualified SDR settings, not system-wide overrides.
++    private static final class LocalProfiles implements EncoderProfilesProvider {
++        private final EncoderProfilesProvider base;
++        private final EncoderProfilesProxy uhd;
++
++        LocalProfiles(EncoderProfilesProvider base) {
++            this.base = base;
++            uhd = EncoderProfilesProxy.ImmutableEncoderProfilesProxy.create(
++                    30, MediaRecorder.OutputFormat.MPEG_4,
++                    Collections.singletonList(EncoderProfilesProxy.AudioProfileProxy.create(
++                            MediaRecorder.AudioEncoder.AAC, MediaFormat.MIMETYPE_AUDIO_AAC,
++                            96000, 48000, 1, MediaCodecInfo.CodecProfileLevel.AACObjectLC)),
++                    Collections.singletonList(EncoderProfilesProxy.VideoProfileProxy.create(
++                            MediaRecorder.VideoEncoder.HEVC, MediaFormat.MIMETYPE_VIDEO_HEVC,
++                            42000000, 120, 3840, 2160, -1, 8, 0, 0)));
++        }
++
++        private boolean local(int quality) {
++            return (quality == CamcorderProfile.QUALITY_HIGH_SPEED_2160P
++                    || quality == CamcorderProfile.QUALITY_HIGH_SPEED_HIGH
++                    || quality == CamcorderProfile.QUALITY_HIGH_SPEED_LOW) && !base.hasProfile(quality);
++        }
++
++        @Override public boolean hasProfile(int quality) {
++            return local(quality) || base.hasProfile(quality);
++        }
++
++        @Override public EncoderProfilesProxy getAll(int quality) {
++            return local(quality) ? uhd : base.getAll(quality);
++        }
++    }
++
++    // Keep the real recorder in charge of surfaces, stream state and encoding.
++    // Only the two CameraX profile lookups use the local view of the camera.
++    private static final class LocalOutput implements VideoOutput {
++        private final Recorder recorder;
++        private final CameraInfo profiles;
++
++        LocalOutput(Recorder recorder, CameraInfoInternal camera) {
++            this.recorder = recorder;
++            profiles = new ForwardingCameraInfo(camera) {
++                private final EncoderProfilesProvider local =
++                        new LocalProfiles(camera.getEncoderProfilesProvider());
++
++                @Override public EncoderProfilesProvider getEncoderProfilesProvider() {
++                    return local;
++                }
++            };
++        }
++
++        @Override public VideoCapabilities getMediaCapabilities(CameraInfo info, int type) {
++            return recorder.getMediaCapabilities(profiles, type);
++        }
++
++        @Override public EncoderProfilesResolver getEncoderProfilesResolver(CameraInfo info, int type) {
++            return recorder.getEncoderProfilesResolver(profiles, type);
++        }
++
++        @Override public void onValidateConfig() { recorder.onValidateConfig(); }
++        @Override public boolean isQualitySelectorDefault() { return false; }
++        @Override public Observable<Boolean> isSourceStreamRequired() { return recorder.isSourceStreamRequired(); }
++        @Override public Observable<StreamInfo> getStreamInfo() { return recorder.getStreamInfo(); }
++        @Override public Observable<MediaSpec> getMediaSpec() { return recorder.getMediaSpec(); }
++
++        @Override public void onSourceStateChanged(SourceState state) {
++            recorder.onSourceStateChanged(state);
++        }
++
++        @Override public void onSurfaceRequested(SurfaceRequest request) {
++            recorder.onSurfaceRequested(request);
++        }
++
++        @Override public void onSurfaceRequested(SurfaceRequest request, Timebase timebase, boolean gl) {
++            recorder.onSurfaceRequested(request, timebase, gl);
++        }
++    }
++}

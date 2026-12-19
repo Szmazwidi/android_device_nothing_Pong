@@ -1,0 +1,25 @@
+--- a/init/init.pong618.rc
++++ b/init/init.pong618.rc
+@@ -25,6 +25,14 @@
+     timeout_period 45
+ 
+ service vendor.pong618-battery /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules qti_battery_charger
++    user root
++    group root system
++    seclabel u:r:vendor_modprobe:s0
++    disabled
++    oneshot
++    timeout_period 45
++
++service vendor.pong618-ucsi /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules ucsi_glink_qti
+     user root
+     group root system
+     seclabel u:r:vendor_modprobe:s0
+@@ -230,6 +238,7 @@
+     restart vendor-qti-media-c2-hal-1-0
+ 
+ on property:sys.boot_completed=1 && property:ro.vendor.pong.kernel=6.18
++    start vendor.pong618-ucsi
+     # Idempotent start: normal initialization already happened after driver load.
+     start vendor.fingerprint-nothing
+     write /sys/bus/platform/devices/1d84000.ufshc/clkgate_enable 0

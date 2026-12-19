@@ -1,0 +1,141 @@
+From 6fa07d774b2e3a5e131538b115af72df171c0419 Mon Sep 17 00:00:00 2001
+From: Alex Sarraf <quic_asarraf@quicinc.com>
+Date: Mon, 10 Jan 2022 10:51:33 -0800
+Subject: [PATCH] Pong: config: Move from phase offsets to work durations
+
+Use work durations instead of phase offsets.
+
+Change-Id: Ic9dc9eb0e297b58ddd436b084d8a2dcb6e834e26
+Signed-off-by: Ghosuto <clash.raja10@gmail.com>
+(cherry picked from commit 8c45b06f7dd250020b1e65cb09dd1ed6ad85f57e)
+---
+ vendor.prop | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/vendor.prop b/vendor.prop
+index ee24e8a..5d6e07b 100644
+--- a/vendor.prop
++++ b/vendor.prop
+@@ -161,15 +161,17 @@ vendor.gatekeeper.disable_spu=true
+ # Graphics
+ debug.sf.auto_latch_unsignaled=1
+ debug.sf.disable_client_composition_cache=0
+-debug.sf.enable_advanced_sf_phase_offset=1
++debug.sf.early.app.duration=13666666
++debug.sf.early.sf.duration=10500000
++debug.sf.earlyGl.app.duration=13666666
++debug.sf.earlyGl.sf.duration=10500000
+ debug.sf.enable_gl_backpressure=1
+ debug.sf.enable_transaction_tracing=false
++debug.sf.late.app.duration=13666666
++debug.sf.late.sf.duration=10500000
+ debug.sf.predict_hwc_composition_strategy=0
+-debug.sf.high_fps_early_gl_phase_offset_ns=-2000000
+-debug.sf.high_fps_early_phase_offset_ns=-4000000
+-debug.sf.high_fps_late_app_phase_offset_ns=1000000
+-debug.sf.high_fps_late_sf_phase_offset_ns=-2000000
+ debug.sf.treat_170m_as_sRGB=1
++debug.sf.use_phase_offsets_as_durations=1
+ graphics.gpu.profiler.support=true
+ ro.hardware.egl=adreno
+ ro.hardware.vulkan=adreno
+-- 
+2.56.1
+
+From a0f5a887a38ae4833e6f0906943047dc86984656 Mon Sep 17 00:00:00 2001
+From: Akhil Jaiswal <quic_akhijais@quicinc.com>
+Date: Fri, 3 Nov 2023 13:54:08 +0530
+Subject: [PATCH] Pong: config: Update sf duration to 15.6 ms
+
+Change-Id: I5e62a45577035b8329026c426ab5b804b498527b
+Signed-off-by: Ghosuto <clash.raja10@gmail.com>
+(cherry picked from commit be1bc4124c0808365cf6bd194876610ea61600d5)
+---
+ vendor.prop | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/vendor.prop b/vendor.prop
+index 5d6e07b..bb3f963 100644
+--- a/vendor.prop
++++ b/vendor.prop
+@@ -162,13 +162,13 @@ vendor.gatekeeper.disable_spu=true
+ debug.sf.auto_latch_unsignaled=1
+ debug.sf.disable_client_composition_cache=0
+ debug.sf.early.app.duration=13666666
+-debug.sf.early.sf.duration=10500000
++debug.sf.early.sf.duration=15666666
+ debug.sf.earlyGl.app.duration=13666666
+-debug.sf.earlyGl.sf.duration=10500000
++debug.sf.earlyGl.sf.duration=15666666
+ debug.sf.enable_gl_backpressure=1
+ debug.sf.enable_transaction_tracing=false
+ debug.sf.late.app.duration=13666666
+-debug.sf.late.sf.duration=10500000
++debug.sf.late.sf.duration=15666666
+ debug.sf.predict_hwc_composition_strategy=0
+ debug.sf.treat_170m_as_sRGB=1
+ debug.sf.use_phase_offsets_as_durations=1
+-- 
+2.56.1
+
+From e7389450b6caeef92a4ce0596a0438d61df258dc Mon Sep 17 00:00:00 2001
+From: AdarshGrewal <adarshgrewal@gmail.com>
+Date: Mon, 3 Aug 2026 15:50:00 +0530
+Subject: [PATCH] Pong: Wire up per fps sf durations
+
+Generated with lineage/scripts/dev/sf_offsets_to_props.py.
+
+python lineage/scripts/dev/sf_offsets_to_props.py --early-sf-phase -4000000 --early-gl-sf-phase -2000000 --late-app-phase 1000000 --late-sf-phase -2000000
+
+Change-Id: I94ea2af3048a4a7c0fb7ce7841a29cc04a74e95f
+Signed-off-by: Ghosuto <clash.raja10@gmail.com>
+(cherry picked from commit 1f05e49d34601122b4c95203fc20667bf7d9f371)
+---
+ vendor.prop | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/vendor.prop b/vendor.prop
+index bb3f963..050c3d6 100644
+--- a/vendor.prop
++++ b/vendor.prop
+@@ -161,13 +161,37 @@ vendor.gatekeeper.disable_spu=true
+ # Graphics
+ debug.sf.auto_latch_unsignaled=1
+ debug.sf.disable_client_composition_cache=0
++debug.sf.early.app.duration.120=11666666
++debug.sf.early.app.duration.144=10111110
++debug.sf.early.app.duration.60=16666666
++debug.sf.early.app.duration.90=16222222
+ debug.sf.early.app.duration=13666666
++debug.sf.early.sf.duration.120=12333333
++debug.sf.early.sf.duration.144=9722222
++debug.sf.early.sf.duration.60=15666666
++debug.sf.early.sf.duration.90=16111111
+ debug.sf.early.sf.duration=15666666
++debug.sf.earlyGl.app.duration.120=11666666
++debug.sf.earlyGl.app.duration.144=10111110
++debug.sf.earlyGl.app.duration.60=16666666
++debug.sf.earlyGl.app.duration.90=16222222
+ debug.sf.earlyGl.app.duration=13666666
++debug.sf.earlyGl.sf.duration.120=12333333
++debug.sf.earlyGl.sf.duration.144=9722222
++debug.sf.earlyGl.sf.duration.60=15666666
++debug.sf.earlyGl.sf.duration.90=16111111
+ debug.sf.earlyGl.sf.duration=15666666
+ debug.sf.enable_gl_backpressure=1
+ debug.sf.enable_transaction_tracing=false
++debug.sf.late.app.duration.120=11666666
++debug.sf.late.app.duration.144=10111110
++debug.sf.late.app.duration.60=16666666
++debug.sf.late.app.duration.90=16222222
+ debug.sf.late.app.duration=13666666
++debug.sf.late.sf.duration.120=12333333
++debug.sf.late.sf.duration.144=9722222
++debug.sf.late.sf.duration.60=15666666
++debug.sf.late.sf.duration.90=16111111
+ debug.sf.late.sf.duration=15666666
+ debug.sf.predict_hwc_composition_strategy=0
+ debug.sf.treat_170m_as_sRGB=1
+-- 
+2.56.1
+

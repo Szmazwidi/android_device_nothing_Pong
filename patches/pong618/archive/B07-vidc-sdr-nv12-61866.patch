@@ -1,0 +1,12 @@
+--- a/common/drivers/media/v4l2-core/v4l2-ioctl.c
++++ b/common/drivers/media/v4l2-core/v4l2-ioctl.c
+@@ -1094,7 +1094,8 @@
+ 			fmt->fmt.pix_mp.colorspace == V4L2_COLORSPACE_470_SYSTEM_BG &&
+ 			ycbcr_enc == V4L2_YCBCR_ENC_XV601 &&
+ 			quantization == V4L2_QUANTIZATION_FULL_RANGE &&
+-			fmt->fmt.pix_mp.pixelformat == v4l2_fourcc('Q', '1', '2', 'C');
++			(fmt->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_NV12 ||
++			 fmt->fmt.pix_mp.pixelformat == v4l2_fourcc('Q', '1', '2', 'C'));
+ 
+ 		v4l_sanitize_colorspace(fmt->fmt.pix_mp.pixelformat,
+ 					&fmt->fmt.pix_mp.colorspace, &ycbcr_enc,

@@ -1,0 +1,114 @@
+--- a/core/java/android/view/FrameQueueRecovery.java
++++ b/core/java/android/view/FrameQueueRecovery.java
+@@ -10,6 +10,9 @@
+     private static final long COOLDOWN_NS = 500_000_000L;
+     private static final long WINDOW_NS = 5_000_000_000L;
+     private final long[] mLastCorrections = new long[4];
++    private long mLastEligible120;
++    private long mLastSlow120;
++    private long mReserveUntil120;
+     private int mNext;
+     private long mAfter;
+     private int mGeneration;
+@@ -31,14 +34,26 @@
+         mCount = 0;
+     }
+ 
+-    // A long draw can spend the spare display period without a visible gap.
+-    // Keep that reserve across bursts. This only suspends recovery. It never
+-    // delays the caller, changes a deadline, or produces an additional buffer.
+-    void traversalFinished(long start, long end) {
+-        if (mPeriod > 0 && end - start >= mPeriod) {
+-            reset();
+-            mAfter = Math.max(mAfter, end + 2_000_000_000L);
++    // The UI blocks at syncAndDrawFrame. A single sync-dominated traversal
++    // need not mean the producer is too slow. Start a fresh set of fence
++    // samples, but keep all existing cooldowns and rate limits in force.
++    void traversalFinished(long start, long syncStart, long syncEnd, long end) {
++        if (mPeriod <= 0 || end - start < mPeriod) return;
++        final boolean eligible120 = mPeriod == 8_333_333L && mLastId > 0;
++        reset();
++        if (eligible120) {
++            final boolean isolated = mLastSlow120 == 0 || end - mLastSlow120 >= WINDOW_NS;
++            mLastSlow120 = end;
++            if (start > 0 && start <= syncStart && syncStart < syncEnd && syncEnd <= end) {
++                final long sync = syncEnd - syncStart;
++                final long outside = (syncStart - start) + (end - syncEnd);
++                if (outside < mPeriod && sync > outside && isolated) return;
++                // Keep one spare period across a burst when UI alone consumed
++                // the entire frame, or the long traversal has recurred.
++                if (outside >= mPeriod || !isolated) mReserveUntil120 = end + WINDOW_NS;
++            }
+         }
++        mAfter = Math.max(mAfter, end + 2_000_000_000L);
+     }
+ 
+     private void sample(int generation, long id, long target, long present, long now) {
+@@ -107,6 +122,13 @@
+         mLastId = id;
+         mLastTarget = target;
+         final long now = System.nanoTime();
++        if (period == 8_333_333L) {
++            if (now - mLastEligible120 >= COOLDOWN_NS) {
++                mLastSlow120 = mReserveUntil120 = 0;
++            }
++            mLastEligible120 = now;
++            if (now < mReserveUntil120) return false;
++        }
+         if (now < mAfter || target < now || target - now > 4 * period) {
+             mCount = 0;
+             return false;
+@@ -119,6 +141,11 @@
+                             || now - mLastCorrections[mNext] >= WINDOW_NS);
+             mCount = 0;
+             if (recover) {
++                // Preserve the quiet-window budget after a confirmed burst.
++                // Ordinary corrections and a lone sync stall do not arm it.
++                if (period == 8_333_333L && mReserveUntil120 != 0) {
++                    mReserveUntil120 = now + WINDOW_NS;
++                }
+                 mLastCorrections[mNext] = now;
+                 mNext = (mNext + 1) % mLastCorrections.length;
+                 mAfter = now + COOLDOWN_NS;
+--- a/core/java/android/view/ViewRootImpl.java
++++ b/core/java/android/view/ViewRootImpl.java
+@@ -728,6 +728,8 @@
+         mViewFrameInfo.populateFrameInfo(frameInfo);
+         mViewFrameInfo.reset();
+         mInputEventAssigner.notifyFrameProcessed();
++        // ThreadedRenderer calls syncAndDrawFrame immediately after this returns.
++        if (mFrameQueueRecovery != null) mQueueSyncStart = System.nanoTime();
+         return frameInfo;
+     }
+ 
+@@ -6319,6 +6321,7 @@
+ 
+                 long timeNs = SystemClock.uptimeNanos();
+                 mAttachInfo.mThreadedRenderer.draw(mView, mAttachInfo, this);
++                if (mFrameQueueRecovery != null) mQueueSyncEnd = System.nanoTime();
+ 
+                 // Only trigger once per {@link ViewRootImpl} instance.
+                 if (mRenderThreadDrawStartTimeNs == -1) {
+@@ -11452,6 +11455,8 @@
+             && Process.isApplicationUid(Process.myUid())
+             ? SystemProperties.get("debug.hwui.pong_pacing", "") : "";
+     private FrameQueueRecovery mFrameQueueRecovery;
++    private long mQueueSyncStart;
++    private long mQueueSyncEnd;
+     private int mQueueSurfaceSequence;
+     private long mLastQueueInputTime;
+ 
+@@ -11505,8 +11510,12 @@
+                 return;
+             }
+             final long start = mFrameQueueRecovery == null ? 0 : System.nanoTime();
++            if (start != 0) mQueueSyncStart = mQueueSyncEnd = 0;
+             doTraversal(frameData.getFrameTimeNanos());
+-            if (start != 0) mFrameQueueRecovery.traversalFinished(start, System.nanoTime());
++            if (start != 0) {
++                mFrameQueueRecovery.traversalFinished(start, mQueueSyncStart, mQueueSyncEnd,
++                        System.nanoTime());
++            }
+         }
+     }
+     final TraversalCallback mTraversalCallback = new TraversalCallback();

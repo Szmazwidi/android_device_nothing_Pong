@@ -1,0 +1,26 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -88,6 +88,7 @@
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChangedBy
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.guava.await
+ import kotlinx.coroutines.isActive
+@@ -1527,9 +1528,11 @@
+         }
+ 
+         launch {
+-            viewModel.videoRecordingDuration.collectLatest { videoRecordingDuration ->
+-                cameraModeSelectorLayout.setVideoRecordingDuration(videoRecordingDuration)
+-            }
++            // The label shows whole seconds. Keep the full-resolution recording
++            // clock in the model without formatting every encoder status event.
++            viewModel.videoRecordingDuration
++                .distinctUntilChangedBy { it / 1_000_000_000L }
++                .collect { cameraModeSelectorLayout.setVideoRecordingDuration(it) }
+         }
+ 
+         launch {

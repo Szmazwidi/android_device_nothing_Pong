@@ -1,0 +1,24 @@
+--- a/soc/swr-mstr-ctrl.c
++++ b/soc/swr-mstr-ctrl.c
+@@ -894,6 +894,7 @@
+ {
+ 	u32 val;
+ 	u32 retry_attempt = 0;
++	int ret = 0;
+ 
+ 	mutex_lock(&swrm->iolock);
+ 	val = swrm_get_packed_reg_val(&swrm->rcmd_id, len, dev_addr, reg_addr);
+@@ -937,11 +938,12 @@
+ 
+ 			dev_err_ratelimited(swrm->dev,
+ 				"%s: failed to read fifo\n", __func__);
++			ret = -EIO;
+ 		}
+ 	}
+ 	mutex_unlock(&swrm->iolock);
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ static int swrm_cmd_fifo_wr_cmd(struct swr_mstr_ctrl *swrm, u8 cmd_data,

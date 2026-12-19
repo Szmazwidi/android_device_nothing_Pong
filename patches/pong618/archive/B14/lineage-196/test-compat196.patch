@@ -1,0 +1,66 @@
+--- a/tools/releasetools/test_sign_target_files_apks.py
++++ b/tools/releasetools/test_sign_target_files_apks.py
+@@ -15,14 +15,13 @@
+ #
+ 
+ import base64
+-import io
+ import os.path
+ import zipfile
+ 
+ import common
+ import test_utils
+ from sign_target_files_apks import (
+-    CheckApkAndApexKeysAvailable, EditTags, GetApkFileInfo, ParseAvbInfo,
++    CheckApkAndApexKeysAvailable, EditTags, GetApkFileInfo,
+     ReadApexKeysInfo, ReplaceCerts, RewriteAvbProps, RewriteProps,
+     WriteOtacerts)
+ 
+@@ -231,14 +230,13 @@
+         os.path.join(self.testdata_dir, 'testkey.x509.pem'),
+     ]
+     entry_name = 'SYSTEM/etc/security/otacerts.zip'
+-    output_file = common.MakeTempFile(suffix='.zip')
+-    with zipfile.ZipFile(output_file, 'w', allowZip64=True) as output_zip:
+-      WriteOtacerts(output_zip, entry_name, certs)
+-    with zipfile.ZipFile(output_file) as input_zip:
+-      self.assertIn(entry_name, input_zip.namelist())
+-      otacerts_file = io.BytesIO(input_zip.read(entry_name))
+-      with zipfile.ZipFile(otacerts_file) as otacerts_zip:
+-        self.assertEqual(3, len(otacerts_zip.namelist()))
++    output_dir = common.MakeTempDir()
++    WriteOtacerts(output_dir, entry_name, certs)
++    with zipfile.ZipFile(os.path.join(output_dir, entry_name)) as otacerts_zip:
++      self.assertEqual(len(certs), len(otacerts_zip.namelist()))
++      for cert in certs:
++        with open(cert, 'rb') as expected:
++          self.assertEqual(expected.read(), otacerts_zip.read(cert.lstrip('/')))
+ 
+   def test_CheckApkAndApexKeysAvailable(self):
+     input_file = common.MakeTempFile(suffix='.zip')
+@@ -491,7 +489,7 @@
+             'build/make/target/product/security/testkey', None),
+         }, keys_info)
+ 
+-  def test_ReadApexKeysInfo_presignedKeys(self):
++  def test_ReadApexKeysInfo_outOfOrderFields(self):
+     apex_keys = self.APEX_KEYS_TXT + (
+         'name="apex.apexd_test_different_app2.apex" '
+         'private_key="PRESIGNED" '
+@@ -517,8 +515,8 @@
+   def test_ReadApexKeysInfo_presignedKeys(self):
+     apex_keys = self.APEX_KEYS_TXT + (
+         'name="apex.apexd_test_different_app2.apex" '
++        'public_key="PRESIGNED" '
+         'private_key="PRESIGNED" '
+-        'public_key="PRESIGNED" '
+         'container_certificate="PRESIGNED" '
+         'container_private_key="PRESIGNED"')
+     target_files = common.MakeTempFile(suffix='.zip')
+@@ -535,5 +533,6 @@
+         'apex.apexd_test_different_app.apex': (
+             'system/apex/apexd/apexd_testdata/com.android.apex.test_package_2.pem',
+             'build/make/target/product/security/testkey', None),
++        'apex.apexd_test_different_app2.apex': ('PRESIGNED', 'PRESIGNED', None),
+         }, keys_info)
+ 

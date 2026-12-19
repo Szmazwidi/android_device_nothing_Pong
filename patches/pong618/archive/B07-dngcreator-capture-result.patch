@@ -1,0 +1,77 @@
+--- a/core/jni/android_hardware_camera2_DngCreator.cpp
++++ b/core/jni/android_hardware_camera2_DngCreator.cpp
+@@ -801,19 +801,22 @@
+     }
+ }
+ 
+-static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics, uint32_t imageWidth,
++static bool isMaximumResolutionModeImage(const CameraMetadata& characteristics,
++                                         const CameraMetadata& result, uint32_t imageWidth,
+                                          uint32_t imageHeight, const sp<TiffWriter> writer,
+                                          JNIEnv* env) {
+-    // If this isn't an ultra-high resolution sensor, return false;
++    // The capture result can identify maximum mode even without the full UHR capability.
++    const auto pixelMode = result.find(ANDROID_SENSOR_PIXEL_MODE);
++    const bool capturedInMaximumResolution = pixelMode.count == 1 &&
++            pixelMode.data.u8[0] == ANDROID_SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION;
+     camera_metadata_ro_entry capabilitiesEntry =
+             characteristics.find(ANDROID_REQUEST_AVAILABLE_CAPABILITIES);
+     size_t capsCount = capabilitiesEntry.count;
+     const uint8_t* caps = capabilitiesEntry.data.u8;
+-    if (std::find(caps, caps + capsCount,
++    if (!capturedInMaximumResolution && std::find(caps, caps + capsCount,
+                   ANDROID_REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) ==
+         caps + capsCount) {
+-        // not an ultra-high resolution sensor, cannot have a maximum resolution
+-        // mode image.
++        // Neither the result nor the static capability identifies maximum mode.
+         return false;
+     }
+ 
+@@ -878,7 +881,7 @@
+ }
+ 
+ static bool validateDngHeader(JNIEnv* env, sp<TiffWriter> writer,
+-        const CameraMetadata& characteristics, jint width, jint height) {
++        const CameraMetadata& characteristics, const CameraMetadata& result, jint width, jint height) {
+     if (width <= 0) {
+         jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException", \
+                         "Image width %d is invalid", width);
+@@ -891,7 +894,7 @@
+         return false;
+     }
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, static_cast<uint32_t>(width),
++            isMaximumResolutionModeImage(characteristics, result, static_cast<uint32_t>(width),
+                                          static_cast<uint32_t>(height), writer, env);
+ 
+     camera_metadata_ro_entry preCorrectionEntry = characteristics.find(
+@@ -1301,7 +1304,7 @@
+     uint8_t colorFilter = 0;
+     bool isBayer = true;
+     bool isMaximumResolutionMode =
+-            isMaximumResolutionModeImage(characteristics, imageWidth, imageHeight, writer, env);
++            isMaximumResolutionModeImage(characteristics, results, imageWidth, imageHeight, writer, env);
+     {
+         // Check dimensions
+         camera_metadata_entry entry = characteristics.find(
+@@ -2486,7 +2489,8 @@
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 
+@@ -2597,7 +2601,8 @@
+     }
+ 
+     // Validate DNG size
+-    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), width, height)) {
++    if (!validateDngHeader(env, writer, *(context->getCharacteristics()), *(context->getResult()),
++                           width, height)) {
+         return;
+     }
+ 

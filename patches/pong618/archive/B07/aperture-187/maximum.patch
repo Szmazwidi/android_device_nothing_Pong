@@ -1,0 +1,186 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+--- a/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
++++ b/app/src/main/java/org/lineageos/aperture/utils/PongJpegSession.java
+@@ -28,7 +28,7 @@
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.TimeUnit;
+ 
+-/** A single JPEG-only session. Only use after releasing CameraX, on a worker thread. */
++/** One maximum JPEG with separate rear exposure metering. Only use after releasing CameraX, on a worker thread. */
+ public final class PongJpegSession {
+     private PongJpegSession() {}
+ 
+@@ -98,22 +98,71 @@
+                     || !keys.contains(CaptureRequest.JPEG_QUALITY)))
+                 || !(contains(map.getOutputSizes(ImageFormat.JPEG), size)
+                     || contains(map.getHighResolutionOutputSizes(ImageFormat.JPEG), size))) return null;
++        if (!"1".equals(id)) {
++            StreamConfigurationMap normal = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
++            List<CaptureResult.Key<?>> results = c.getAvailableCaptureResultKeys();
++            if (normal == null || !contains(normal.getOutputSizes(ImageFormat.YUV_420_888), METER_SIZE)
++                    || !keys.contains(CaptureRequest.CONTROL_AE_MODE)
++                    || results == null || !results.contains(CaptureResult.CONTROL_AE_STATE)) return null;
++        }
+         return size;
+     }
++
++    private static final Size METER_SIZE = new Size(640, 480);
+ 
+     private static final class Pending {
+         final CompletableFuture<CameraDevice> device = new CompletableFuture<>();
+         final CompletableFuture<CameraCaptureSession> session = new CompletableFuture<>();
+         final CompletableFuture<TotalCaptureResult> metadata = new CompletableFuture<>();
++        final CompletableFuture<Boolean> exposed = new CompletableFuture<>();
+         final CompletableFuture<Boolean> buffer = new CompletableFuture<>();
+ 
+         void fail(String why) {
+             IOException e = new IOException(why);
+             device.completeExceptionally(e);
+             session.completeExceptionally(e);
++            exposed.completeExceptionally(e);
+             metadata.completeExceptionally(e);
+             buffer.completeExceptionally(e);
+         }
++    }
++
++    // CameraX has closed, so its converged exposure no longer applies. Running
++    // the first still request cold gave ISO 50 even in dim indoor light.
++    // The metering stream and the remosaic JPEG must use separate requests.
++    private static void meter(CameraDevice camera, CameraCaptureSession session,
++                              ImageReader preview, Handler main, Pending pending) throws Exception {
++        preview.setOnImageAvailableListener(reader -> {
++            try (Image ignored = reader.acquireLatestImage()) {
++                // Drain only. No preview pixels leave the reader.
++            } catch (IllegalStateException e) {
++                pending.exposed.completeExceptionally(e);
++            }
++        }, main);
++        CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
++        request.addTarget(preview.getSurface());
++        request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
++        request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
++        session.setRepeatingRequest(request.build(), new CameraCaptureSession.CaptureCallback() {
++            private int stable;
++            @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r,
++                                                      TotalCaptureResult result) {
++                Integer ae = result.get(CaptureResult.CONTROL_AE_STATE);
++                if (ae == null || (ae != CaptureResult.CONTROL_AE_STATE_CONVERGED
++                        && ae != CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED)) {
++                    stable = 0;
++                    return;
++                }
++                if (++stable == 3) pending.exposed.complete(true);
++            }
++
++            @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r,
++                                                  CaptureFailure failure) {
++                pending.exposed.completeExceptionally(new IOException("Exposure metering failed"));
++            }
++        }, main);
++        pending.exposed.get(3, TimeUnit.SECONDS);
++        session.stopRepeating();
+     }
+ 
+     /** Rotation is the rounded orientation of the device, not the display surface rotation. */
+@@ -132,6 +181,7 @@
+         Handler main = new Handler(Looper.getMainLooper());
+         Pending pending = new Pending();
+         ImageReader reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.JPEG, 2);
++        ImageReader preview = null;
+         try {
+             reader.setOnImageAvailableListener(r -> pending.buffer.complete(true), main);
+             manager.openCamera(id, new CameraDevice.StateCallback() {
+@@ -151,8 +201,16 @@
+             Surface target = reader.getSurface();
+             OutputConfiguration stream = new OutputConfiguration(target);
+             stream.addSensorPixelModeUsed(MAX_MODE);
++            List<OutputConfiguration> outputs = Collections.singletonList(stream);
++            if (!"1".equals(id)) {
++                preview = ImageReader.newInstance(METER_SIZE.getWidth(), METER_SIZE.getHeight(),
++                        ImageFormat.YUV_420_888, 2);
++                OutputConfiguration metering = new OutputConfiguration(preview.getSurface());
++                metering.addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_DEFAULT);
++                outputs = Arrays.asList(metering, stream);
++            }
+             camera.createCaptureSession(new SessionConfiguration(
+-                    SessionConfiguration.SESSION_REGULAR, Collections.singletonList(stream),
++                    SessionConfiguration.SESSION_REGULAR, outputs,
+                     main::post, new CameraCaptureSession.StateCallback() {
+                 @Override public void onConfigured(CameraCaptureSession s) {
+                     if (!pending.session.complete(s)) s.close();
+@@ -165,6 +223,10 @@
+             CameraCaptureSession session = pending.session.get(5, TimeUnit.SECONDS);
+             CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+             request.addTarget(target);
++            if (preview != null) {
++                meter(camera, session, preview, main, pending);
++                request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
++            }
+             request.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+             request.set(CaptureRequest.SENSOR_PIXEL_MODE, MAX_MODE);
+             request.set(CaptureRequest.CONTROL_ZOOM_RATIO, MAX_MODE_ZOOM);
+@@ -217,6 +279,7 @@
+             pending.fail("Session ended");
+             pending.session.thenAccept(CameraCaptureSession::close);
+             pending.device.thenAccept(CameraDevice::close);
++            if (preview != null) preview.close();
+             reader.close();
+         }
+     }
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -670,7 +670,14 @@
+         if (Build.VERSION.SDK_INT >= 31 && Build.DEVICE.equals("Pong", ignoreCase = true) &&
+             javaClass == CameraActivity::class.java && !viewModel.inSingleCaptureMode.value
+         ) {
+-            shutterButton.setOnLongClickListener { offerMaximumJpeg() }
++            shutterButton.setOnLongClickListener {
++                if (viewModel.cameraMode.value != CameraMode.PHOTO) return@setOnLongClickListener false
++                // Returning false here also fires the ordinary shutter on release.
++                if (!offerMaximumJpeg() && hasWindowFocus() && maximumDialog == null) {
++                    Toast.makeText(this, R.string.pong_maximum_unavailable, Toast.LENGTH_SHORT).show()
++                }
++                true
++            }
+         }
+         shutterButton.setOnClickListener {
+             cancelPendingFocus()
+@@ -825,11 +832,18 @@
+         if (Build.VERSION.SDK_INT < 31 || !Build.DEVICE.equals("Pong", ignoreCase = true) ||
+             javaClass != CameraActivity::class.java || keyguardManager.isKeyguardLocked ||
+             viewModel.inSingleCaptureMode.value || maximumJob?.isActive == true ||
+-            viewModel.zoomState.value?.zoomRatio != 1f || viewModel.flashMode.value != FlashMode.OFF ||
++            viewModel.zoomState.value?.zoomRatio != 1f ||
+             checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+         ) return null
+         val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
+             ?: return null
++        // Auto is a preview preference. The rear JPEG session explicitly meters
++        // without flash, as confirmed in the dialog. Never override forced flash.
++        when (viewModel.flashMode.value) {
++            FlashMode.OFF -> Unit
++            FlashMode.AUTO -> if (config.camera.cameraId == "1") return null
++            else -> return null
++        }
+         return config.takeIf {
+             currentPhotoPreview(it) && it.enableHighResolution && it.photoAspectRatio == AspectRatio.RATIO_4_3 &&
+                 it.photoOutputFormat == PhotoOutputFormat.JPEG && it.extensionMode == ExtensionMode.NONE &&
+diff --git a/app/src/main/res/values/pong_camera.xml b/app/src/main/res/values/pong_camera.xml
+--- a/app/src/main/res/values/pong_camera.xml
++++ b/app/src/main/res/values/pong_camera.xml
+@@ -5,4 +5,5 @@
+     <string name="pong_maximum_summary">Capture one maximum-resolution photo without flash. The preview will pause briefly.</string>
+     <string name="pong_maximum_take">Take photo</string>
+     <string name="pong_maximum_error">Could not save the maximum-resolution photo.</string>
++    <string name="pong_maximum_unavailable">Maximum resolution unavailable. Use 4:3 JPEG at 1× on the selected lens. Turn off flash, effects and zero shutter lag.</string>
+ </resources>
+diff --git a/app/src/main/res/values-pl/pong_camera.xml b/app/src/main/res/values-pl/pong_camera.xml
+--- a/app/src/main/res/values-pl/pong_camera.xml
++++ b/app/src/main/res/values-pl/pong_camera.xml
+@@ -5,4 +5,5 @@
+     <string name="pong_maximum_summary">Zrób jedno zdjęcie w maksymalnej rozdzielczości bez lampy. Podgląd na chwilę się zatrzyma.</string>
+     <string name="pong_maximum_take">Zrób zdjęcie</string>
+     <string name="pong_maximum_error">Nie udało się zapisać zdjęcia w maksymalnej rozdzielczości.</string>
++    <string name="pong_maximum_unavailable">Maksymalna rozdzielczość jest niedostępna. Ustaw JPEG 4:3 bez zoomu, wyłącz lampę, efekty i ZSL.</string>
+ </resources>

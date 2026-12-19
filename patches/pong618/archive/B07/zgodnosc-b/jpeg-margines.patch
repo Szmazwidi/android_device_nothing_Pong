@@ -1,0 +1,12 @@
+--- a/CropPair.java
++++ b/CropPair.java
+@@ -35,6 +35,9 @@
+         switch (variant) {
+             case "default": crop = null; break;
+             case "full": crop = new Rect(0, 0, w, h); break;
++            case "horizontal": crop = new Rect(8, 0, w - 8, h); break;
++            case "vertical": crop = new Rect(0, 6, w, h - 6); break;
++            case "four_three": crop = new Rect(4, 3, w - 4, h - 3); break;
+             case "near":
+                 crop = new Rect(0, 0, w, h);
+                 crop.inset(8, 6);

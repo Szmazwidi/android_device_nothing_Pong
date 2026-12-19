@@ -1,0 +1,50 @@
+--- a/power-libperfmgr/aidl/PowerHintSession.cpp
++++ b/power-libperfmgr/aidl/PowerHintSession.cpp
+@@ -287,6 +287,10 @@
+     mDescriptor->is_active.store(true);
+     // resume boost
+     mPSManager->resume(mSessionId);
++    if (mPendingThreadBoost) {
++        mPendingThreadBoost = false;
++        updatePidControlVariable(getAdpfProfile()->mUclampMinInit);
++    }
+     ATRACE_INT(mAppDescriptorTrace->trace_active.c_str(), true);
+     ATRACE_INT(mAppDescriptorTrace->trace_min.c_str(), mDescriptor->pidControlVariable);
+     return ndk::ScopedAStatus::ok();
+@@ -700,6 +704,12 @@
+         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+     }
+     mDescriptor->thread_ids = threadIds;
++    // The framework can replace the TIDs before resuming a force-paused session.
++    // Keep task profiles detached and start the vote only on resume.
++    if (!mDescriptor->is_active.load()) {
++        mPendingThreadBoost = true;
++        return ndk::ScopedAStatus::ok();
++    }
+     mPSManager->setThreadsFromPowerSession(mSessionId, threadIds);
+     // init boost
+     updatePidControlVariable(getAdpfProfile()->mUclampMinInit);
+--- a/power-libperfmgr/aidl/PowerHintSession.h
++++ b/power-libperfmgr/aidl/PowerHintSession.h
+@@ -114,6 +114,7 @@
+     std::shared_ptr<AppDescriptorTrace> mAppDescriptorTrace;
+     time_point<steady_clock> mLastUpdatedTime GUARDED_BY(mPowerHintSessionLock);
+     bool mSessionClosed GUARDED_BY(mPowerHintSessionLock) = false;
++    bool mPendingThreadBoost GUARDED_BY(mPowerHintSessionLock) = false;
+     // Are cpu load change related hints are supported
+     std::unordered_map<std::string, std::optional<bool>> mutable mSupportedHints;
+     // Use the value of the last enum in enum_range +1 as array size
+--- a/power-libperfmgr/aidl/SessionTaskMap.cpp
++++ b/power-libperfmgr/aidl/SessionTaskMap.cpp
+@@ -106,6 +106,11 @@
+         std::chrono::steady_clock::time_point time_point) const {
+     Cycles max(0);
+     for (auto const &[_, session] : mSessions) {
++        // Match CPU vote aggregation. Paused sessions retain their votes for
++        // resume, but must not hold GPU capacity while inactive.
++        if (!session.val->isActive) {
++            continue;
++        }
+         max = std::max(max,
+                        session.val->votes->getGpuCapacityRequest(time_point).value_or(Cycles(0)));
+     }

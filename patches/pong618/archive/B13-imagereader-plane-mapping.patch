@@ -1,0 +1,106 @@
+diff --git a/core/jni/android_media_ImageReader.cpp b/core/jni/android_media_ImageReader.cpp
+index 7f7fbbb02d2c..7c5cba4f45a2 100644
+--- a/core/jni/android_media_ImageReader.cpp
++++ b/core/jni/android_media_ImageReader.cpp
+@@ -19,6 +19,7 @@
+ #define LOG_TAG "ImageReader_JNI"
+ #define ATRACE_TAG ATRACE_TAG_CAMERA
+ 
++#include <android-base/scopeguard.h>
+ #include <android/hardware_buffer_jni.h>
+ #include <android_runtime/AndroidRuntime.h>
+ #include <android_runtime/android_graphics_GraphicBuffer.h>
+@@ -793,14 +794,14 @@ static jobject ImageReader_getSurface(JNIEnv* env, jobject thiz)
+ }
+ #endif
+ 
+-static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
++static BufferItem* Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         uint64_t ndkReaderUsage) {
+     ALOGV("%s", __FUNCTION__);
+     BufferItem* buffer = Image_getBufferItem(env, thiz);
+     if (buffer == NULL) {
+         jniThrowException(env, "java/lang/IllegalStateException",
+                 "Image is not initialized");
+-        return;
++        return nullptr;
+     }
+ 
+     uint32_t lockUsage;
+@@ -817,7 +818,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+         jniThrowExceptionFmt(env, "java/lang/RuntimeException",
+                 "lock buffer failed for format 0x%x",
+                 buffer->mGraphicBuffer->getPixelFormat());
+-        return;
++        return nullptr;
+     }
+ 
+     // Carry over some fields from BufferItem.
+@@ -831,6 +832,7 @@ static void Image_getLockedImage(JNIEnv* env, jobject thiz, LockedImage *image,
+     ALOGV("%s: Successfully locked the image", __FUNCTION__);
+     // crop, transform, scalingMode, timestamp, and frameNumber should be set by producer,
+     // and we don't set them here.
++    return buffer;
+ }
+ 
+ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+@@ -844,6 +846,12 @@ static bool Image_getLockedImageInfo(JNIEnv* env, LockedImage* buffer, int idx,
+                              "Pixel format: 0x%x is unsupported", buffer->flexFormat);
+         return false;
+     }
++    if (*base == nullptr && *size != 0) {
++        jniThrowExceptionFmt(env, "java/lang/UnsupportedOperationException",
++                             "No CPU mapping for image plane %d (format 0x%x)", idx,
++                             buffer->flexFormat);
++        return false;
++    }
+     return true;
+ }
+ 
+@@ -964,10 +972,14 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+     }
+ 
+     LockedImage lockedImg = LockedImage();
+-    Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
+-    if (env->ExceptionCheck()) {
+-        return NULL;
+-    }
++    BufferItem* buffer = Image_getLockedImage(env, thiz, &lockedImg, ndkReaderUsage);
++    if (buffer == nullptr) return nullptr;
++
++    // Java takes ownership of the lock only after nativeCreatePlanes returns its array.
++    auto unlockOnError = android::base::make_scope_guard([buffer] {
++        status_t status = buffer->mGraphicBuffer->unlock();
++        ALOGE_IF(status != OK, "Could not unlock image after plane setup failed: %d", status);
++    });
+     // Create all SurfacePlanes
+     for (int i = 0; i < numPlanes; i++) {
+         if (!Image_getLockedImageInfo(env, &lockedImg, i, halReaderFormat,
+@@ -975,18 +987,23 @@ static jobjectArray Image_createSurfacePlanes(JNIEnv* env, jobject thiz,
+             return NULL;
+         }
+         byteBuffer = env->NewDirectByteBuffer(pData, dataSize);
+-        if ((byteBuffer == NULL) && (env->ExceptionCheck() == false)) {
+-            jniThrowException(env, "java/lang/IllegalStateException",
+-                    "Failed to allocate ByteBuffer");
+-            return NULL;
++        if (byteBuffer == nullptr) {
++            if (!env->ExceptionCheck()) {
++                jniThrowException(env, "java/lang/IllegalStateException",
++                                  "Failed to allocate ByteBuffer");
++            }
++            return nullptr;
+         }
+ 
+         // Finally, create this SurfacePlane.
+         jobject surfacePlane = env->NewObject(gSurfacePlaneClassInfo.clazz,
+                     gSurfacePlaneClassInfo.ctor, thiz, rowStride, pixelStride, byteBuffer);
++        if (surfacePlane == nullptr) return nullptr;
+         env->SetObjectArrayElement(surfacePlanes, i, surfacePlane);
++        if (env->ExceptionCheck()) return nullptr;
+     }
+ 
++    unlockOnError.Disable();
+     return surfacePlanes;
+ }
+ 

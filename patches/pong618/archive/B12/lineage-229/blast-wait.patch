@@ -1,0 +1,97 @@
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -20,6 +20,7 @@
+ #define ATRACE_TAG ATRACE_TAG_GRAPHICS
+ //#define LOG_NDEBUG 0
+ 
++#include <array>
+ #include <atomic>
+ 
+ #include <com_android_graphics_libgui_flags.h>
+@@ -1246,6 +1247,38 @@
+     std::shared_ptr<BufferReleaseReader> mBufferReleaseReader;
+ };
+ 
++namespace {
++// An interrupt can mean a release on another thread, a resize, or just a
++// change in queue policy. A wait only counts in the first case. Compare
++// identities under the queue lock without retaining a slot or a fence.
++class AcquiredFrameSnapshot {
++public:
++    explicit AcquiredFrameSnapshot(const BufferQueueDefs::SlotsType& slots) {
++        for (size_t i = 0; i < slots.size() && i < mFrames.size(); ++i) {
++            const auto& slot = slots[i];
++            if (slot.mBufferState.isAcquired() && !slot.mBufferState.isShared()) {
++                mFrames[i] = slot.mFrameNumber;
++            }
++        }
++    }
++
++    bool hasReleasedFrame(const BufferQueueDefs::SlotsType& slots) const {
++        for (size_t i = 0; i < slots.size() && i < mFrames.size(); ++i) {
++            const auto& slot = slots[i];
++            if (mFrames[i] != 0 && mFrames[i] == slot.mFrameNumber &&
++                slot.mBufferState.isFree() && !slot.mBufferState.isShared() &&
++                slot.mGraphicBuffer != nullptr) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++private:
++    std::array<uint64_t, BufferQueueDefs::NUM_BUFFER_SLOTS> mFrames{};
++};
++} // namespace
++
+ // Extends the BufferQueueProducer to create a wrapper around the listener so the listener calls
+ // can be non-blocking when the producer is in the client process.
+ class BBQBufferQueueProducer : public BufferQueueProducer {
+@@ -1307,6 +1340,7 @@
+         // BufferQueue has already checked if we have a free buffer. If there's an unread interrupt,
+         // we want to ignore it. This must be done before unlocking the BufferQueue lock to ensure
+         // we don't miss an interrupt.
++        const AcquiredFrameSnapshot acquired(slotsLocked());
+         mBufferReleaseReader->clearInterrupts();
+         UnlockGuard unlockGuard{bufferQueueLock};
+ 
+@@ -1317,9 +1351,13 @@
+                 mBufferReleaseReader->readBlocking(id, fence, maxAcquiredBufferCount, timeout);
+         if (status == TIMED_OUT) {
+             return TIMED_OUT;
++        } else if (status == WOULD_BLOCK) {
++            // Another reader can consume the release and wake us via eventfd.
++            // Recheck the slots before promoting BBQ. Drop this lock before
++            // invoking any callback or taking the BLAST mutex.
++            std::lock_guard lock(*bufferQueueLock.mutex());
++            if (!acquired.hasReleasedFrame(slotsLocked())) return OK;
+         } else if (status != OK) {
+-            // Waiting was interrupted or an error occurred. BufferQueueProducer will check if we
+-            // have a free buffer and call this method again if not.
+             return OK;
+         }
+ 
+@@ -1328,7 +1366,10 @@
+             return OK;
+         }
+ 
+-        bbq->releaseBufferCallback(id, fence, maxAcquiredBufferCount);
++        // Only a successful channel read owns a release and its fence.
++        if (status == OK) {
++            bbq->releaseBufferCallback(id, fence, maxAcquiredBufferCount);
++        }
+         const nsecs_t durationNanos = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - startTime)
+                                               .count();
+--- a/libs/gui/include/gui/BufferQueueProducer.h
++++ b/libs/gui/include/gui/BufferQueueProducer.h
+@@ -229,6 +229,9 @@
+     // total maximum buffer count for the buffer queue (dequeued AND acquired)
+     status_t setMaxDequeuedBufferCount(int maxDequeuedBuffers, int* maxBufferCount);
+ 
++    // Only inspect these slots while holding the BufferQueue lock.
++    const BufferQueueDefs::SlotsType& slotsLocked() const { return mSlots; }
++
+     // Wait until a buffer has been released. The method may spuriously return OK when no buffer has
+     // been released. The BufferQueue mutex is passed in the locked state. It must be unlocked
+     // before waiting for a release and locked before returning.

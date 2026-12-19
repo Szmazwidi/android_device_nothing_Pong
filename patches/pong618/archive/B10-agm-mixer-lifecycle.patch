@@ -1,0 +1,54 @@
+diff --git a/service/Android.bp b/service/Android.bp
+index 6915a308..82afc5f8 100644
+--- a/service/Android.bp
++++ b/service/Android.bp
+@@ -2,6 +2,8 @@ cc_library_headers {
+     name: "libagm_headers",
+     vendor: true,
+     export_include_dirs: ["inc/public"],
++    header_libs: ["libarosal_headers"],
++    export_header_lib_headers: ["libarosal_headers"],
+ }
+ 
+ cc_library_shared {
+@@ -42,7 +44,11 @@ cc_library_shared {
+ 
+     export_include_dirs: ["inc/public"],
+ 
++    export_header_lib_headers: ["libarosal_headers"],
+     header_libs: [
++        "libarosal_headers",
++        "libqti_ats_headers",
++        "libqti_gsl_headers",
+         "libacdb_headers",
+         "libspf-headers",
+         "libutils_headers",
+diff --git a/service/src/device.c b/service/src/device.c
+index 4cfb30cc..87b812b4 100644
+--- a/service/src/device.c
++++ b/service/src/device.c
+@@ -839,7 +839,7 @@ int device_get_channel_map(struct device_obj *dev_obj, uint32_t **chmap)
+     ret = snd_ctl_elem_info(mixer, info);
+     if (ret < 0) {
+         AGM_LOGE("Cannot get element info for %s\n", mixer_str);
+-        goto done;
++        goto err_get_ctl;
+     }
+     snd_ctl_elem_info_get_id(info, id);
+ 
+@@ -857,6 +857,7 @@ int device_get_channel_map(struct device_obj *dev_obj, uint32_t **chmap)
+     goto done;
+ 
+ err_get_ctl:
++    free(payload);
+ done:
+     free(mixer_str);
+     return ret;
+@@ -1188,6 +1189,7 @@ void device_deinit()
+     if (mixer)
+         mixer_close(mixer);
+ #endif
++    mixer = NULL;
+ }
+ 
+ static void split_snd_card_name(const char * in_snd_card_name, char* file_path_extn)

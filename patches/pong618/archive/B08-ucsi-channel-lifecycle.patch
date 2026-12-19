@@ -1,0 +1,215 @@
+--- a/usbcCLG11/ucsi_glink_qti.c
++++ b/usbcCLG11/ucsi_glink_qti.c
+@@ -78,7 +78,10 @@
+ 	struct work_struct notify_work;
+ 	struct work_struct register_work;
+ 	spinlock_t state_lock;
+-	bool ucsi_registered;
++	/* state_lock protects channel events and notification admission. */
++	bool restart_pending;
++	bool online;
++	bool final_disable;
+ 	bool pd_running;
+ 
+ 	u8 read_buf[UCSI_BUF_SIZE];
+@@ -101,6 +104,10 @@
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&ucsi->lock);
++	if (!READ_ONCE(ucsi->online)) {
++		ret = -ENOTCONN;
++		goto out_unlock;
++	}
+ 	memset(ucsi->read_buf, 0, sizeof(ucsi->read_buf));
+ 	reinit_completion(&ucsi->read_ack);
+ 
+@@ -178,7 +185,11 @@
+ 	int ret;
+ 
+ 	mutex_lock(&ucsi->lock);
+-	ret = pmic_glink_ucsi_locked_write(ucsi, UCSI_CONTROL, &command, sizeof(command));
++	if (READ_ONCE(ucsi->online) ||
++	    (command == UCSI_SET_NOTIFICATION_ENABLE && READ_ONCE(ucsi->final_disable)))
++		ret = pmic_glink_ucsi_locked_write(ucsi, UCSI_CONTROL, &command, sizeof(command));
++	else
++		ret = -ENOTCONN;
+ 	mutex_unlock(&ucsi->lock);
+ 
+ 	return ret;
+@@ -269,31 +280,67 @@
+ 	ucsi_notify_common(ucsi->ucsi, cci);
+ }
+ 
++/* Only register_work, or remove after joining it, owns the core instance. */
++static void pmic_glink_ucsi_stop(struct pmic_glink_ucsi *ucsi, bool registered,
++				 bool removing)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&ucsi->state_lock, flags);
++	WRITE_ONCE(ucsi->final_disable, removing && ucsi->online);
++	WRITE_ONCE(ucsi->online, false);
++	spin_unlock_irqrestore(&ucsi->state_lock, flags);
++	cancel_work_sync(&ucsi->notify_work);
++
++	if (registered)
++		ucsi_unregister(ucsi->ucsi);
++	WRITE_ONCE(ucsi->final_disable, false);
++	ucsi_destroy(ucsi->ucsi);
++	ucsi->ucsi = NULL;
++}
++
+ static void pmic_glink_ucsi_register(struct work_struct *work)
+ {
+ 	struct pmic_glink_ucsi *ucsi = container_of(work, struct pmic_glink_ucsi, register_work);
++	struct ucsi *core;
+ 	unsigned long flags;
+-	bool pd_running;
++	bool restart, running;
++	int ret;
+ 
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+-	pd_running = ucsi->pd_running;
++	restart = ucsi->restart_pending;
++	ucsi->restart_pending = false;
++	running = ucsi->pd_running;
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 
+-	if (!ucsi->ucsi_registered && pd_running) {
+-		/*
+-		 * CLG11 v2: the vendor pmic_glink rejects writes with -ENOTCONN until the ADSP
+-		 * channel is up and does not report the current state on registration. Only
+-		 * mark the instance registered on success; a later PMIC_GLINK_STATE_UP retries.
+-		 */
+-		int ret = ucsi_register(ucsi->ucsi);
+-
+-		if (ret)
+-			dev_info(ucsi->dev, "UCSI register deferred (%d), waiting for glink up\n", ret);
+-		else
+-			ucsi->ucsi_registered = true;
+-	} else if (ucsi->ucsi_registered && !pd_running) {
+-		ucsi_unregister(ucsi->ucsi);
+-		ucsi->ucsi_registered = false;
++	if (restart && ucsi->ucsi)
++		pmic_glink_ucsi_stop(ucsi, true, false);
++	if (!running || ucsi->ucsi)
++		return;
++
++	core = ucsi_create(&ucsi->fdev->dev, &pmic_glink_ucsi_ops);
++	if (IS_ERR(core)) {
++		dev_err(ucsi->dev, "UCSI allocation failed: %ld\n", PTR_ERR(core));
++		return;
++	}
++	core->quirks = UCSI_DELAY_DEVICE_PDOS;
++	ucsi_set_drvdata(core, ucsi);
++
++	spin_lock_irqsave(&ucsi->state_lock, flags);
++	if (!ucsi->pd_running || ucsi->restart_pending) {
++		spin_unlock_irqrestore(&ucsi->state_lock, flags);
++		ucsi_destroy(core);
++		return;
++	}
++	ucsi->ucsi = core;
++	WRITE_ONCE(ucsi->online, true);
++	spin_unlock_irqrestore(&ucsi->state_lock, flags);
++
++	/* Registration reads the version and can start core work immediately. */
++	ret = ucsi_register(core);
++	if (ret) {
++		pmic_glink_ucsi_stop(ucsi, false, false);
++		dev_info(ucsi->dev, "UCSI registration deferred (%d)\n", ret);
+ 	}
+ }
+ 
+@@ -320,7 +367,7 @@
+ 	case UC_UCSI_USBC_NOTIFY_IND:
+ 		/* Initial registration also reads the current connector indication. */
+ 		spin_lock_irqsave(&ucsi->state_lock, flags);
+-		if (ucsi->client)
++		if (ucsi->online)
+ 			schedule_work(&ucsi->notify_work);
+ 		spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ 		break;
+@@ -335,27 +382,21 @@
+ 
+ 	spin_lock_irqsave(&ucsi->state_lock, flags);
+ 	ucsi->pd_running = (state == PMIC_GLINK_STATE_UP);
++	if (!ucsi->pd_running) {
++		/* Preserve a DOWN even if UP arrives before register_work runs. */
++		ucsi->restart_pending = true;
++		WRITE_ONCE(ucsi->online, false);
++		WRITE_ONCE(ucsi->final_disable, false);
++	}
+ 	if (ucsi->client)
+ 		schedule_work(&ucsi->register_work);
+ 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
+ }
+ 
+-static void pmic_glink_ucsi_destroy(void *data)
+-{
+-	struct pmic_glink_ucsi *ucsi = data;
+-
+-	/* Drain the work items before ucsi_destroy() frees the ucsi instance */
+-	cancel_work_sync(&ucsi->notify_work);
+-	cancel_work_sync(&ucsi->register_work);
+-
+-	/* Protect to make sure we're not in a middle of a transaction from a glink callback */
+-	mutex_lock(&ucsi->lock);
+-	ucsi_destroy(ucsi->ucsi);
+-	mutex_unlock(&ucsi->lock);
+-	faux_device_destroy(ucsi->fdev);
+-}
+-
+-static unsigned long quirk_sm8450 = UCSI_DELAY_DEVICE_PDOS;
++static void pmic_glink_ucsi_destroy_fdev(void *data)
++{
++	faux_device_destroy(data);
++}
+ 
+ static int pmic_glink_ucsi_probe(struct platform_device *pdev)
+ {
+@@ -391,21 +432,9 @@
+ 	if (!ucsi->fdev)
+ 		return -ENOMEM;
+ 
+-	ucsi->ucsi = ucsi_create(&ucsi->fdev->dev, &pmic_glink_ucsi_ops);
+-	if (IS_ERR(ucsi->ucsi)) {
+-		faux_device_destroy(ucsi->fdev);
+-		return PTR_ERR(ucsi->ucsi);
+-	}
+-
+-	/* Make sure we destroy *after* pmic_glink unregister */
+-	ret = devm_add_action_or_reset(dev, pmic_glink_ucsi_destroy, ucsi);
++	ret = devm_add_action_or_reset(dev, pmic_glink_ucsi_destroy_fdev, ucsi->fdev);
+ 	if (ret)
+ 		return ret;
+-
+-	/* SM8450-class firmware (the vendor DT has no qcom,sm8450-pmic-glink parent) */
+-	ucsi->ucsi->quirks = quirk_sm8450;
+-
+-	ucsi_set_drvdata(ucsi->ucsi, ucsi);
+ 
+ 	device_for_each_child_node_scoped(dev, fwnode) {
+ 		struct gpio_desc *desc;
+@@ -456,17 +485,11 @@
+ {
+ 	struct pmic_glink_ucsi *ucsi = dev_get_drvdata(&pdev->dev);
+ 
+-	/* Callbacks can queue work until devres releases the client */
+-	disable_work_sync(&ucsi->notify_work);
++	/* Join the sole owner before destroying the last registered instance. */
+ 	disable_work_sync(&ucsi->register_work);
+-
+-	/* register_work may have unregistered the instance already */
+-	if (ucsi->ucsi_registered) {
+-		ucsi->ucsi_registered = false;
+-		ucsi_unregister(ucsi->ucsi);
+-	}
+-
+-	/* CLG11 v2: only now drop the glink client (ucsi_unregister still sends commands) */
++	if (ucsi->ucsi)
++		pmic_glink_ucsi_stop(ucsi, true, true);
++
+ 	pmic_glink_unregister_client(ucsi->client);
+ }
+ 

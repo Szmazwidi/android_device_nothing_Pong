@@ -1,0 +1,37 @@
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -82,7 +82,7 @@
+     androidboot.memcg=1 \
+     androidboot.usbcontroller=a600000.dwc3
+ 
+-# Kernel version: use the MediaADPF125 bank for 6.18 or build 5.10 from source.
++# Kernel version: use the PANEL178 bank for 6.18 or build 5.10 from source.
+ TARGET_PONG_KERNEL ?= 6.18
+ 
+ TARGET_KERNEL_CLANG_VERSION := r563880c
+@@ -103,11 +103,13 @@
+     vendor/debugfs.config
+ 
+ ifeq ($(TARGET_PONG_KERNEL),6.18)
+-PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-media125
++PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-panel178
+ KERNEL_PREBUILT_DIR := $(PONG_618_PREBUILT_DIR)
+-ifeq ($(KERNEL_PREBUILT_DIR),$(PONG_618_PREBUILT_DIR))
++# Both banks use the R7 UCSI init and separate early and late module options.
++PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-media125
++ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+ ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/Image),)
+-$(error Missing MediaADPF125 kernel inputs in $(KERNEL_PREBUILT_DIR))
++$(error Missing 6.18 kernel inputs in $(KERNEL_PREBUILT_DIR))
+ endif
+ $(call soong_config_set_bool,pong,r7_ucsi_init,true)
+ else
+@@ -123,7 +125,7 @@
+ BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load))
+ # No vendor_dlkm blocklist: the stock vendor_modprobe.sh never sets vendor.all.modules.ready
+ # when it holds only comments.
+-ifeq ($(KERNEL_PREBUILT_DIR),$(PONG_618_PREBUILT_DIR))
++ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+ BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_dlkm
+ BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_boot
+ else

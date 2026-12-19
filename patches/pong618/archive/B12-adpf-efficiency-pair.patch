@@ -1,0 +1,36 @@
+diff --git a/power-libperfmgr/libperfmgr/HintManager.cc b/power-libperfmgr/libperfmgr/HintManager.cc
+--- a/power-libperfmgr/libperfmgr/HintManager.cc
++++ b/power-libperfmgr/libperfmgr/HintManager.cc
+@@ -1034,7 +1034,7 @@
+             }
+         }
+ 
+-        if (uclampMaxEfficientBase.has_value() != uclampMaxEfficientBase.has_value()) {
++        if (uclampMaxEfficientBase.has_value() != uclampMaxEfficientOffset.has_value()) {
+             LOG(ERROR) << "Part of the power efficiency configuration is missing!";
+             adpfs_parsed.clear();
+             return adpfs_parsed;
+diff --git a/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc b/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
+--- a/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
++++ b/power-libperfmgr/libperfmgr/tests/HintManagerTest.cc
+@@ -959,6 +959,20 @@
+     EXPECT_FALSE(adpfs[1]->mHighRampupMult.has_value());
+ }
+ 
++TEST_F(HintManagerTest, ParseAdpfConfigsRequiresBothEfficiencyLimits) {
++    const std::string doc(kJSON_ADPF);
++    const auto pos = doc.find("\"Name\": \"ADPF_DEFAULT\"");
++    ASSERT_NE(std::string::npos, pos);
++    const std::string base = "\"UclampMax_EfficientBase\": 512,";
++    const std::string offset = "\"UclampMax_EfficientOffset\": 0,";
++    EXPECT_TRUE(HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, base)).empty());
++    EXPECT_TRUE(HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, offset)).empty());
++    const auto profiles = HintManager::ParseAdpfConfigs(std::string(doc).insert(pos, base + offset));
++    ASSERT_EQ(3u, profiles.size());
++    EXPECT_THAT(profiles[0]->mUclampMaxEfficientBase, Optional(512));
++    EXPECT_THAT(profiles[0]->mUclampMaxEfficientOffset, Optional(0));
++}
++
+ // Test parsing adpf configs with duplicate name
+ TEST_F(HintManagerTest, ParseAdpfConfigsDuplicateNameTest) {
+     std::string json_doc = std::string(kJSON_ADPF);

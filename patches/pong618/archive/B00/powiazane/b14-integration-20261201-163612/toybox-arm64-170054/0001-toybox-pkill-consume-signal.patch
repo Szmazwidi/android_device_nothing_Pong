@@ -1,0 +1,16 @@
+--- a/toys/posix/ps.c
++++ b/toys/posix/ps.c
+@@ -2000,7 +2000,12 @@
+ {
+   char **args = toys.optargs;
+ 
+-  if (!FLAG(l) && *args && **args=='-') TT.pgrep.L = *(args++)+1;
++  if (!FLAG(l) && *args && **args=='-') {
++    TT.pgrep.L = *args + 1;
++    memmove(args, args + 1,
++            toys.optc * sizeof(*args));
++    toys.optc--;
++  }
+   if (!TT.pgrep.L) TT.pgrep.signal = SIGTERM;
+   if (FLAG(V)) TT.tty = 1;
+   pgrep_main();

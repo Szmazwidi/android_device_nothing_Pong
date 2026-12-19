@@ -1,0 +1,148 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -17,6 +17,7 @@
+ import android.graphics.drawable.ColorDrawable
+ import android.hardware.camera2.CameraAccessException
+ import android.hardware.camera2.CameraManager
++import android.hardware.camera2.CaptureRequest
+ import android.icu.text.DecimalFormat
+ import android.net.Uri
+ import android.os.Build
+@@ -29,6 +30,7 @@
+ import android.view.GestureDetector
+ import android.view.KeyEvent
+ import android.view.MotionEvent
++import android.view.ViewConfiguration
+ import android.view.ViewGroup
+ import android.view.WindowManager
+ import android.widget.Button
+@@ -234,12 +236,76 @@
+     private val qrBottomSheetDialog by lazy { QrBottomSheetDialog(this) }
+     private val isGoogleLensAvailable by lazy { GoogleLensUtils.isGoogleLensAvailable(this) }
+ 
+-    private var viewFinderTouchEvent: MotionEvent? = null
++    private var focusJob: Job? = null
++
++    private fun cancelPendingFocus() {
++        focusJob?.cancel()
++        focusJob = null
++    }
++
++    private fun canFocus(config: CameraConfiguration.Photo): Boolean =
++        viewModel.cameraConfiguration.replayCache.lastOrNull() === config &&
++            viewModel.cameraMode.value == CameraMode.PHOTO &&
++            viewModel.cameraState.value == CameraState.IDLE &&
++            viewFinder.controller === viewModel.cameraController &&
++            viewFinder.previewStreamState.value == PreviewView.StreamState.STREAMING &&
++            viewModel.cameraController.isTapToFocusEnabled && !previewBlurView.isVisible &&
++            cameraOptionsJob?.isActive != true && !isFinishing && hasWindowFocus() &&
++            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
++
++    // On Pong's main camera CameraX can send START on the previous continuous
++    // request. Switching to AUTO one frame later drops the lock immediately.
++    // Wait for the applied request, then let PreviewView meter the original tap.
++    private fun focusOnTap(event: MotionEvent): Boolean {
++        if (!Build.DEVICE.equals("Pong", ignoreCase = true) ||
++            event.actionMasked != MotionEvent.ACTION_UP || event.pointerCount != 1 ||
++            event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
++        ) return false
++        val config = viewModel.cameraConfiguration.replayCache.lastOrNull() as? CameraConfiguration.Photo
++            ?: return false
++        if (config.camera.cameraId != "0" || config.extensionMode != ExtensionMode.NONE ||
++            !canFocus(config)
++        ) return false
++        val control = viewModel.cameraController.camera2CameraControl ?: return false
++        val saved = control.getCaptureRequestOptions()
++        if (saved.getCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE) != null) return false
++        val width = viewFinder.width
++        val height = viewFinder.height
++        val rotation = viewModel.screenRotation.value
++        val zoom = viewModel.zoomState.value?.zoomRatio
++        val auto = CaptureRequestOptions.Builder()
++            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
++            .build()
++        val up = MotionEvent.obtain(event)
++        focusJob = lifecycleScope.launch {
++            try {
++                try {
++                    withTimeoutOrNull(1100L) { control.addCaptureRequestOptions(auto).await() }
++                } catch (e: CancellationException) {
++                    throw e
++                } catch (e: Exception) {
++                    Log.w(LOG_TAG, "AF mode unavailable, using normal tap", e)
++                }
++                // A timeout also falls back to one ordinary tap. Never replay a
++                // stale gesture on another lens, view geometry or zoom level.
++                if (isActive && canFocus(config) && viewModel.cameraController.camera2CameraControl === control &&
++                    width == viewFinder.width && height == viewFinder.height &&
++                    rotation == viewModel.screenRotation.value && zoom == viewModel.zoomState.value?.zoomRatio
++                ) {
++                    viewFinder.onTouchEvent(up)
++                }
++            } finally {
++                up.recycle()
++                control.setCaptureRequestOptions(saved)
++            }
++        }
++        return true
++    }
++
+     private val gestureDetector by lazy {
+         GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+             override fun onSingleTapUp(e: MotionEvent): Boolean {
+-                viewFinderTouchEvent = e
+-                return false
++                return focusOnTap(e)
+             }
+ 
+             override fun onFling(
+@@ -500,6 +566,7 @@
+ 
+         // Observe manual focus
+         viewFinder.setOnTouchListener { _, event ->
++            if (event.actionMasked == MotionEvent.ACTION_DOWN) cancelPendingFocus()
+             if (zoomGestureDetector.onTouchEvent(event) && zoomGestureDetectorIsInProgress) {
+                 return@setOnTouchListener true
+             }
+@@ -575,6 +642,7 @@
+             shutterButton.setOnLongClickListener { offerMaximumJpeg() }
+         }
+         shutterButton.setOnClickListener {
++            cancelPendingFocus()
+             // Shutter animation
+             when (viewModel.cameraMode.value) {
+                 CameraMode.PHOTO -> startShutterAnimation(ShutterAnimation.PhotoCapture)
+@@ -756,6 +824,7 @@
+     }
+ 
+     private fun captureMaximumJpeg(manager: CameraManager, config: CameraConfiguration.Photo) {
++        cancelPendingFocus()
+         if (!viewModel.rebindMutex.tryLock()) return
+         val id = config.camera.cameraId
+         val rotation = viewModel.screenRotation.value.offset
+@@ -798,6 +867,7 @@
+     }
+ 
+     override fun onPause() {
++        cancelPendingFocus()
+         pendingPhotoKeys.clear()
+         assistantCapturePending = false
+         // The countdown uses a Handler and can otherwise fire after we leave the camera.
+@@ -1670,6 +1740,7 @@
+      * Rebind cameraProvider use cases
+      */
+     private suspend fun bindCameraUseCases(cameraConfiguration: CameraConfiguration) {
++        cancelPendingFocus()
+         require(viewModel.cameraState.value == CameraState.IDLE) {
+             "Trying to rebind camera while camera is not in IDLE state"
+         }
+@@ -2272,7 +2343,7 @@
+ 
+             GestureAction.FOCUS -> {
+                 if (event?.repeatCount == 0) {
+-                    viewFinderTouchEvent = null
++                    cancelPendingFocus()
+                     viewFinder.performClick()
+                 }
+                 true

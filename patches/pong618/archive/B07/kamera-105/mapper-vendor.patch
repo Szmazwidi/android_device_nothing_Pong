@@ -1,0 +1,10 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -18294,7 +18294,6 @@
+                 "proprietary/vendor/lib64/libntcamallocator.so",
+             ],
+             shared_libs: [
+-                "libui_shim",
+                 "libc++",
+                 "libcutils",
+                 "liblog",

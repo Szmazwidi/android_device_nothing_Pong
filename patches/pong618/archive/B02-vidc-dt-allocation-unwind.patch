@@ -1,0 +1,14 @@
+--- a/devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_dt.c
++++ b/devices/pong618/vidcCLS18/driver/vidc/src/msm_vidc_dt.c
+@@ -1072,8 +1072,10 @@
+ 	dt->core = core;
+ 
+ 	rc = msm_vidc_read_resources_from_dt(pdev);
+-	if (rc)
++	if (rc) {
++		msm_vidc_vmem_free((void **)&core->dt);
+ 		return rc;
++	}
+ 
+ 	return 0;
+ }

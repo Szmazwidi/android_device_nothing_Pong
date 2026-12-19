@@ -1,0 +1,21 @@
+diff --git a/system_ext.prop b/system_ext.prop
+index 6df2c95..ab31829 100644
+--- a/system_ext.prop
++++ b/system_ext.prop
+@@ -15,7 +15,15 @@ persist.bluetooth.leaudio.notify.idle.during.call=true
+ persist.vendor.bluetooth.haltest=true
+ persist.vendor.bluetooth.modem_nv_support=true
+ persist.vendor.bt.a2dp_offload_cap=sbc-aptx-aptxtws-aptxhd-aac-ldac
+-ro.bluetooth.leaudio_offload.supported=true
++# The Bluetooth Audio AIDL provider exposes PCM for LE sessions on Pong.
++ro.bluetooth.leaudio_offload.supported=false
++bluetooth.profile.bap.unicast.client.enabled=true
++bluetooth.profile.csip.set_coordinator.enabled=true
++bluetooth.profile.vcp.controller.enabled=true
++bluetooth.profile.mcp.server.enabled=true
++bluetooth.profile.ccp.server.enabled=true
++bluetooth.profile.bap.broadcast.source.enabled=true
++bluetooth.profile.bap.broadcast.assist.enabled=true
+ 
+ # Display
+ debug.sf.enable_hwc_vds=0

@@ -1,0 +1,55 @@
+--- a/JpegSequenceProbe.java
++++ b/JpegSequenceProbe.java
+@@ -70,32 +70,30 @@
+             waitForIdleSync();
+             CameraManager manager = getTargetContext().getSystemService(CameraManager.class);
+             JSONArray phases = new JSONArray();
+-            if (!"switch".equals(suite)) throw new IllegalArgumentException("Expected switch");
++            if (!"sensor".equals(suite)) throw new IllegalArgumentException("Expected sensor");
+             android.os.PowerManager pm = getTargetContext().getSystemService(android.os.PowerManager.class);
+-            final long start = android.os.SystemClock.elapsedRealtime();
+-            for (int step=0; step<3; step++) {
++            long start = SystemClock.elapsedRealtime();
++            int[] angles = {0, 90, 270, 180};
++            for (int step=0; step<angles.length; step++) {
+                 if (pm.getCurrentThermalStatus() >= 2 || !pm.isInteractive()
+-                        || android.os.SystemClock.elapsedRealtime() - start > 35000)
+-                    throw new IllegalStateException("Guard");
++                        || SystemClock.elapsedRealtime()-start > 30000) throw new IllegalStateException("guard");
+                 String id = step % 2 == 0 ? "0" : "1";
+-                String size = id.equals("0") ? "8192x6144" : "6560x4928";
+-                long begin = android.os.SystemClock.elapsedRealtime();
+-                JSONObject before = previewTrip(manager,id);
+-                JSONObject item = CropPair.measure(manager, id, manager.getCameraCharacteristics(id),
+-                        "ratio@" + size);
+-                if (!"buffer_delivered".equals(item.getJSONObject("capture").getString("status")))
+-                    throw new IllegalStateException("Missing maximum JPEG");
+-                item.put("preview_before",before).put("preview_return",previewTrip(manager,id));
+-                item.put("start_ms", begin).put("closed_ms", android.os.SystemClock.elapsedRealtime())
+-                        .put("thermal", pm.getCurrentThermalStatus()).put("step", step);
++                long begin = SystemClock.elapsedRealtime();
++                java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
++                org.lineageos.aperture.utils.PongJpegSession.Result r =
++                        org.lineageos.aperture.utils.PongJpegSession.capture(manager,id,angles[step],clicks::incrementAndGet);
++                long elapsed = SystemClock.elapsedRealtime()-begin;
++                long decoded = CropPair.decodedPixels(r.jpeg,r.width,r.height);
++                android.media.ExifInterface exif = new android.media.ExifInterface(new java.io.ByteArrayInputStream(r.jpeg));
++                int tag = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,0);
++                JSONObject ret = previewTrip(manager,id);
++                int physical = manager.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION);
++                JSONObject item = new JSONObject().put("camera",id).put("rotation",angles[step])
++                    .put("w",r.width).put("h",r.height).put("bytes",r.jpeg.length).put("decoded",decoded)
++                    .put("sensor",physical).put("requested",r.orientation).put("exif",tag)
++                    .put("zoom",r.zoom).put("time",r.timestamp).put("started",clicks.get())
++                    .put("elapsed_ms",elapsed).put("thermal",pm.getCurrentThermalStatus()).put("preview",ret);
+                 phases.put(item);
+-                JSONObject cap = item.getJSONObject("capture");
+-                if (!"buffer_delivered".equals(cap.getString("status")) ||
+-                        (float)cap.getDouble("result_zoom") != PongMaximumJpeg.NEAR_UNIT_ZOOM ||
+-                        cap.getInt("sensor_pixel_mode") != 1) {
+-                    output.putString("partial", phases.toString());
+-                    throw new IllegalStateException("Incomplete image at " + step);
+-                }
+             }
+             output.putString("result", new JSONObject().put("app_uid", Process.myUid()).put("phases", phases).toString());
+             code = Activity.RESULT_OK;

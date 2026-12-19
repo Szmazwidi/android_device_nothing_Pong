@@ -1,0 +1,117 @@
+diff --git a/charging-control.cpp b/charging-control.cpp
+index 5abe039..a55470f 100644
+--- a/charging-control.cpp
++++ b/charging-control.cpp
+@@ -179,14 +179,26 @@ ChargeStatusListener::~ChargeStatusListener() {
+ void ChargeStatusListener::limitCharge() {
+     ALOGD("Start charging limit worker");
+     std::unique_lock<std::mutex> lock(stateMutex);
++    bool haveTopology = false;
++    uint64_t topologyEpoch = 0;
+     for (;;) {
+         stateChanged.wait(lock, [this] { return stopping || enableChgLimit; });
+         if (stopping) return;
+         const uint64_t epoch = generation;
+-        usbChgActive = requestedUsb;
+-        usingPps = requestedPps;
+-        wlsChgActive = requestedWls;
+         lock.unlock();
++        // All sysfs I/O and thermal calculations belong to this sole worker.
++        // Preserve V1's per-charging-session topology policy for this experiment.
++        if (!haveTopology || topologyEpoch != epoch) {
++            usbChgActive = stoi(read_line(USB_CHG_ONLINE));
++            wlsChgActive = stoi(read_line(WLS_CHG_ONLINE));
++            usingPps = false;
++            if (usbChgActive) {
++                string usbChgType = read_line(USB_CHG_TYPE);
++                usingPps = (usbChgType.find("[PD_PPS]") != string::npos);
++            }
++            topologyEpoch = epoch;
++            haveTopology = true;
++        }
+         int last_volt_limit = stoi(read_line(BATTERY_SCENARIO_FCC));
+         int volt_limit_index = 0;
+         int current_temp = get_charge_temp();
+@@ -205,45 +217,40 @@ void ChargeStatusListener::limitCharge() {
+         current_volt_limit = CHG_VOLT_TBL[volt_limit_index];
+         lock.lock();
+         if (stopping) return;
+-        // Do not write a policy computed for an obsolete charging session.
+-        if (enableChgLimit && generation == epoch && current_volt_limit != last_volt_limit) {
++        // Reserve at most one request under the state mutex. A change published
++        // before reservation discards the old calculation. A reserved request
++        // is in flight: userspace cannot revoke it, even before the syscall.
++        const bool admitted = enableChgLimit && generation == epoch &&
++                              current_volt_limit != last_volt_limit;
++        if (admitted) {
++            lock.unlock();
++            const int rc = write_value(BATTERY_SCENARIO_FCC, current_volt_limit);
++            lock.lock();
++            const bool obsolete = stopping || !enableChgLimit || generation != epoch;
++            lock.unlock();
+             ALOGD("Current temp: %d, limit charging to %dmA, last charging limit %dmA",
+                   current_temp, current_volt_limit, last_volt_limit);
+-            const int rc = write_value(BATTERY_SCENARIO_FCC, current_volt_limit);
+             if (rc != 0) ALOGE("scenario_fcc write failed: %d", rc);
++            if (obsolete) ALOGD("FCC reserved request finished after state change");
++            lock.lock();
+         }
++        // If a newer charging epoch exists, immediately recompute from fresh
++        // topology and readback. If stopped, wait without admitting more writes.
+         stateChanged.wait_for(lock, chrono::milliseconds(CHG_LIMIT_INTERVAL),
+                               [this, epoch] { return stopping || generation != epoch; });
+     }
+ }
+ 
+ ndk::ScopedAStatus ChargeStatusListener::healthInfoChanged(const HealthInfo& info) {
+-    std::lock_guard<std::mutex> lock(stateMutex);
+-    ALOGV("healthInfoChanged: %d", info.batteryStatus);
+-    if (info.batteryStatus != mStatus) {
++    {
++        std::lock_guard<std::mutex> lock(stateMutex);
++        if (stopping || info.batteryStatus == mStatus) return ndk::ScopedAStatus::ok();
+         mStatus = info.batteryStatus;
+-        ALOGD("Battery status changed: %d", mStatus);
+-        requestedUsb = stoi(read_line(USB_CHG_ONLINE));
+-        requestedWls = stoi(read_line(WLS_CHG_ONLINE));
+-        if (mStatus == BatteryStatus::CHARGING) {
+-            if (requestedUsb) {
+-                string usbChgType = read_line(USB_CHG_TYPE);
+-                requestedPps = (usbChgType.find("[PD_PPS]") != string::npos);
+-                ALOGD("%s charger connected", requestedPps ? "PPS" : "USB");
+-            } else {
+-                requestedPps = false;
+-            }
+-            if (requestedWls) {
+-                ALOGD("Wireless charger connected");
+-            }
+-            enableChgLimit = true;
+-            if (!worker.joinable()) worker = std::thread([this] { limitCharge(); });
+-        } else {
+-            enableChgLimit = false;
+-            requestedPps = false;
+-        }
++        enableChgLimit = mStatus == BatteryStatus::CHARGING;
+         ++generation;
+-        stateChanged.notify_one();
++        if (enableChgLimit && !worker.joinable())
++            worker = std::thread([this] { limitCharge(); });
+     }
++    stateChanged.notify_one();
+     return ndk::ScopedAStatus::ok();
+-}
+\ No newline at end of file
++}
+diff --git a/charging-control.h b/charging-control.h
+index c61b539..8241af6 100644
+--- a/charging-control.h
++++ b/charging-control.h
+@@ -40,8 +40,5 @@ private:
+     std::thread worker;
+     bool stopping = false;
+     bool enableChgLimit = false;
+-    bool requestedUsb = false;
+-    bool requestedPps = false;
+-    bool requestedWls = false;
+     uint64_t generation = 0;
+ };

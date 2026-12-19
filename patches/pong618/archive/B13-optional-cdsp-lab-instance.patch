@@ -1,0 +1,15 @@
+--- a/device_framework_matrix.xml
++++ b/device_framework_matrix.xml
+@@ -23,4 +23,12 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
++    <hal format="hidl" optional="true">
++        <name>vendor.qti.hardware.dsp</name>
++        <version>1.0</version>
++        <interface>
++            <name>IDspService</name>
++            <instance>dspcdsplab</instance>
++        </interface>
++    </hal>
+ </compatibility-matrix>

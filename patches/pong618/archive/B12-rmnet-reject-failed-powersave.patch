@@ -1,0 +1,26 @@
+--- a/mobile1073/datarmnet/core/qmi_rmnet.c
++++ b/mobile1073/datarmnet/core/qmi_rmnet.c
+@@ -1386,10 +1386,20 @@
+ 
+ 		/* Enter powersave */
+ 		if (dfc_qmap)
+-			dfc_qmap_set_powersave(1, num_bearers, ps_bearer_id);
++			rc = dfc_qmap_set_powersave(1, num_bearers, ps_bearer_id);
+ 		else
+-			qmi_rmnet_set_powersave_mode(real_work->port, 1,
+-						     num_bearers, ps_bearer_id);
++			rc = qmi_rmnet_set_powersave_mode(real_work->port, 1,
++							 num_bearers, ps_bearer_id);
++		if (rc) {
++			/*
++			 * No accepted request, so do not notify a transition.
++			 * The active bit was cleared above. A packet may already
++			 * have rearmed the worker, leave that decision intact.
++			 */
++			qmi->ps_enabled = false;
++			qmi->ps_ignore_grant = false;
++			return;
++		}
+ 
+ 		if (rmnet_get_powersave_notif(real_work->port))
+ 			qmi_rmnet_ps_on_notify(real_work->port);

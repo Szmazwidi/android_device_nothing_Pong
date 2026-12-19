@@ -1,0 +1,100 @@
+diff --git a/liblp/reader.cpp b/liblp/reader.cpp
+index bf92d93..ac47ede 100644
+--- a/liblp/reader.cpp
++++ b/liblp/reader.cpp
+@@ -396,11 +396,17 @@ std::unique_ptr<LpMetadata> ReadBackupMetadata(int fd, const LpMetadataGeometry&
+ namespace {
+ 
+ bool AdjustMetadataForSlot(LpMetadata* metadata, uint32_t slot_number) {
+-    std::string slot_suffix = SlotSuffixForSlotNumber(slot_number);
++    // Virtual A/B can reserve more metadata slots than there are boot slots.
++    // Extra copies are readable only when no name needs an A/B suffix.
++    const std::string slot_suffix = slot_number < 2 ? SlotSuffixForSlotNumber(slot_number) : "";
+     for (auto& partition : metadata->partitions) {
+         if (!(partition.attributes & LP_PARTITION_ATTR_SLOT_SUFFIXED)) {
+             continue;
+         }
++        if (slot_suffix.empty()) {
++            LERROR << "No partition suffix for metadata slot " << slot_number;
++            return false;
++        }
+         std::string partition_name = GetPartitionName(partition) + slot_suffix;
+         if (partition_name.size() > sizeof(partition.name)) {
+             LERROR << __PRETTY_FUNCTION__ << " partition name too long: " << partition_name;
+@@ -413,6 +419,10 @@ bool AdjustMetadataForSlot(LpMetadata* metadata, uint32_t slot_number) {
+         if (!(block_device.flags & LP_BLOCK_DEVICE_SLOT_SUFFIXED)) {
+             continue;
+         }
++        if (slot_suffix.empty()) {
++            LERROR << "No block device suffix for metadata slot " << slot_number;
++            return false;
++        }
+         std::string partition_name = GetBlockDevicePartitionName(block_device) + slot_suffix;
+         if (!UpdateBlockDevicePartitionName(&block_device, partition_name)) {
+             LERROR << __PRETTY_FUNCTION__ << " partition name too long: " << partition_name;
+@@ -424,6 +434,10 @@ bool AdjustMetadataForSlot(LpMetadata* metadata, uint32_t slot_number) {
+         if (!(group.flags & LP_GROUP_SLOT_SUFFIXED)) {
+             continue;
+         }
++        if (slot_suffix.empty()) {
++            LERROR << "No group suffix for metadata slot " << slot_number;
++            return false;
++        }
+         std::string group_name = GetPartitionGroupName(group) + slot_suffix;
+         if (!UpdatePartitionGroupName(&group, group_name)) {
+             LERROR << __PRETTY_FUNCTION__ << " group name too long: " << group_name;
+diff --git a/liblp/writer_test.cpp b/liblp/writer_test.cpp
+index 448a888..897efad 100644
+--- a/liblp/writer_test.cpp
++++ b/liblp/writer_test.cpp
+@@ -14,16 +14,50 @@
+  * limitations under the License.
+  */
+ 
++#include <unistd.h>
++
+ #include <android-base/file.h>
+ #include <gtest/gtest.h>
+ #include <liblp/builder.h>
+ #include <liblp/liblp.h>
+ #include <storage_literals/storage_literals.h>
+ 
++#include "test_partition_opener.h"
++
+ using android::fs_mgr::LpMetadata;
+ using android::fs_mgr::MetadataBuilder;
+ using namespace android::storage_literals;
+ 
++TEST(Writer, ExtraMetadataSlotHasNoBootSuffix) {
++    auto builder = MetadataBuilder::New(8_MiB, 16_KiB, 3);
++    ASSERT_NE(builder, nullptr);
++    ASSERT_NE(builder->AddPartition("system", LP_PARTITION_ATTR_NONE), nullptr);
++    auto metadata = builder->Export();
++    ASSERT_NE(metadata, nullptr);
++    TemporaryFile temp;
++    ASSERT_GE(temp.fd, 0);
++    ASSERT_EQ(ftruncate(temp.fd, 8_MiB), 0);
++    android::fs_mgr::TestPartitionOpener opener({{"super", temp.fd}},
++                                               {{"super", {"super", 8_MiB, 0, 0, 4096}}});
++    ASSERT_TRUE(FlashPartitionTable(opener, "super", *metadata));
++    auto extra = ReadMetadata(opener, "super", 2);
++    ASSERT_NE(extra, nullptr);
++    ASSERT_EQ(extra->partitions.size(), 1u);
++    EXPECT_EQ(android::fs_mgr::GetPartitionName(extra->partitions[0]), "system");
++    EXPECT_EQ(ReadMetadata(opener, "super", 3), nullptr);
++
++    metadata->partitions[0].attributes |= LP_PARTITION_ATTR_SLOT_SUFFIXED;
++    ASSERT_TRUE(FlashPartitionTable(opener, "super", *metadata));
++    for (uint32_t slot : {0u, 1u}) {
++        auto boot = ReadMetadata(opener, "super", slot);
++        ASSERT_NE(boot, nullptr);
++        ASSERT_EQ(boot->partitions.size(), 1u);
++        EXPECT_EQ(android::fs_mgr::GetPartitionName(boot->partitions[0]),
++                  slot ? "system_b" : "system_a");
++    }
++    EXPECT_EQ(ReadMetadata(opener, "super", 2), nullptr);
++}
++
+ TEST(Writer, WriteValidation) {
+     auto builder = MetadataBuilder::New(2_GiB, 16_KiB, 2);
+     ASSERT_NE(builder, nullptr);

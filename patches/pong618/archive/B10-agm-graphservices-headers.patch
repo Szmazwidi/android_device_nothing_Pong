@@ -1,0 +1,28 @@
+diff --git a/acdb/Android.bp b/acdb/Android.bp
+index 251ae48..0706575 100644
+--- a/acdb/Android.bp
++++ b/acdb/Android.bp
+@@ -1,3 +1,9 @@
++cc_library_headers {
++    name: "libqti_ats_headers",
++    vendor: true,
++    export_include_dirs: ["ats/api"],
++}
++
+ cc_library_shared {
+     name: "libar-acdb",
+     defaults: [
+diff --git a/gsl/Android.bp b/gsl/Android.bp
+index fcebc8f..034545a 100644
+--- a/gsl/Android.bp
++++ b/gsl/Android.bp
+@@ -1,3 +1,9 @@
++cc_library_headers {
++    name: "libqti_gsl_headers",
++    vendor: true,
++    export_include_dirs: ["api", "dls_client_api", "hw_rsc_api", "rtc_api"],
++}
++
+ cc_library_shared {
+     name: "libar-gsl",
+     defaults: [

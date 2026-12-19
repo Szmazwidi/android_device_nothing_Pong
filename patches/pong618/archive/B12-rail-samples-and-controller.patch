@@ -1,0 +1,213 @@
+diff --git a/core/java/com/android/internal/os/RailStats.java b/core/java/com/android/internal/os/RailStats.java
+--- a/core/java/com/android/internal/os/RailStats.java
++++ b/core/java/com/android/internal/os/RailStats.java
+@@ -21,6 +21,7 @@
+ import java.util.Map;
+ 
+ /** Rail Stats Power Monitoring Class */
++@android.ravenwood.annotation.RavenwoodKeepWholeClass
+ public final class RailStats {
+     private static final String TAG = "RailStats";
+ 
+@@ -59,13 +60,18 @@
+             }
+             return;
+         }
+-        long timeSinceLastLogMs = timestampSinceBootMs - node.timestampSinceBootMs;
++        // The HAL reports cumulative energy and a CLOCK_BOOTTIME timestamp. An older
++        // sample must not move the baseline backwards or replay already counted energy.
++        if (timestampSinceBootMs < node.timestampSinceBootMs) {
++            return;
++        }
+         long energyUsedSinceLastLoguWs = energyUsedSinceBootuWs - node.energyUsedSinceBootuWs;
+-        if (timeSinceLastLogMs < 0 || energyUsedSinceLastLoguWs < 0) {
+-            energyUsedSinceLastLoguWs = node.energyUsedSinceBootuWs;
+-        }
+         node.timestampSinceBootMs = timestampSinceBootMs;
+         node.energyUsedSinceBootuWs = energyUsedSinceBootuWs;
++        if (energyUsedSinceLastLoguWs < 0) {
++            // The interval across a counter reset is unknown. Resume at the new baseline.
++            return;
++        }
+         if (subSystemName.equals(WIFI_SUBSYSTEM)) {
+             mWifiTotalEnergyUseduWs += energyUsedSinceLastLoguWs;
+             return;
+diff --git a/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java b/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+--- a/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
++++ b/services/core/java/com/android/server/power/stats/BatteryStatsImpl.java
+@@ -480,8 +480,8 @@
+     /** Last time that RPM stats were updated by updateRpmStatsLocked. */
+     private long mLastRpmStatsUpdateTimeMs = -RPM_STATS_UPDATE_FREQ_MS;
+ 
+-    /** Container for Rail Energy Data stats. */
+-    private RailStats mTmpRailStats;
++    // The energy retriever can supply rail samples even without kernel CPU readers.
++    private final RailStats mTmpRailStats = new RailStats();
+ 
+     /**
+      * Estimate UID modem power usage based on their estimated mobile radio active time.
+@@ -1900,7 +1900,6 @@
+         mCpuUidClusterTimeReader = new KernelCpuUidClusterTimeReader(true, mClock);
+         mKernelWakelockReader = new KernelWakelockReader();
+         mKernelMemoryBandwidthStats = new KernelMemoryBandwidthStats();
+-        mTmpRailStats = new RailStats();
+     }
+ 
+     @VisibleForTesting
+@@ -11203,9 +11202,7 @@
+ 
+         mStepDetailsProvider.reset();
+ 
+-        if (mTmpRailStats != null) {
+-            mTmpRailStats.reset();
+-        }
++        mTmpRailStats.reset();
+ 
+         mNumAllUidCpuTimeReads = 0;
+         mNumUidsRemoved = 0;
+@@ -11674,16 +11671,14 @@
+                 }
+                 // Converting uWs to mAms.
+                 // Conversion: (uWs * (1000ms / 1s) * (1mW / 1000uW)) / mV = mAms
+-                long monitoredRailChargeConsumedMaMs = mTmpRailStats != null && opVolt != 0
++                long monitoredRailChargeConsumedMaMs = opVolt != 0
+                         ? (long) (mTmpRailStats.getWifiTotalEnergyUseduWs() / opVolt)
+                         : 0L;
+                 mWifiActivity.getMonitoredRailChargeConsumedMaMs().addCountLocked(
+                         monitoredRailChargeConsumedMaMs);
+                 mHistory.recordWifiConsumedCharge(elapsedRealtimeMs, uptimeMs,
+                         (monitoredRailChargeConsumedMaMs / MILLISECONDS_IN_HOUR));
+-                if (mTmpRailStats != null) {
+-                    mTmpRailStats.resetWifiTotalEnergyUsed();
+-                }
++                mTmpRailStats.resetWifiTotalEnergyUsed();
+             }
+         }
+     }
+diff --git a/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsNoteTest.java b/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsNoteTest.java
+--- a/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsNoteTest.java
++++ b/services/tests/powerstatstests/src/com/android/server/power/stats/BatteryStatsNoteTest.java
+@@ -31,6 +31,10 @@
+ import static org.junit.Assert.assertFalse;
+ import static org.junit.Assert.assertNotNull;
+ import static org.junit.Assert.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.doAnswer;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
+ 
+ import android.app.ActivityManager;
+ import android.app.usage.NetworkStatsManager;
+@@ -42,6 +46,7 @@
+ import android.os.Process;
+ import android.os.UserHandle;
+ import android.os.WorkSource;
++import android.os.connectivity.WifiActivityEnergyInfo;
+ import android.platform.test.annotations.DisableFlags;
+ import android.platform.test.annotations.DisabledOnRavenwood;
+ import android.platform.test.annotations.EnableFlags;
+@@ -64,6 +69,8 @@
+ 
+ import com.android.internal.os.BatteryStatsHistoryIterator;
+ import com.android.internal.os.MonotonicClock;
++import com.android.internal.os.PowerProfile;
++import com.android.internal.os.RailStats;
+ import com.android.server.power.optimization.Flags;
+ import com.android.server.power.stats.BatteryStatsImpl.DualTimer;
+ 
+@@ -104,6 +111,84 @@
+ 
+     @Mock
+     NetworkStatsManager mNetworkStatsManager;
++
++    @Test
++    public void railStats_staleSampleDoesNotMoveBaseline() {
++        RailStats stats = new RailStats();
++        stats.updateRailData(1, "wlan", "wifi", 100, 800);
++        stats.resetWifiTotalEnergyUsed();
++        stats.updateRailData(1, "wlan", "wifi", 99, 700);
++        stats.updateRailData(1, "wlan", "wifi", 101, 820);
++        stats.updateRailData(1, "wlan", "wifi", 101, 820);
++        assertEquals(20, stats.getWifiTotalEnergyUseduWs());
++    }
++
++    @Test
++    public void railStats_counterResetOnlyRebasesAffectedRail() {
++        RailStats stats = new RailStats();
++        stats.updateRailData(1, "radio", "cellular", 100, 900);
++        stats.updateRailData(2, "modem", "cellular", 100, 600);
++        stats.updateRailData(3, "wlan", "wifi", 100, 400);
++        stats.reset();
++        stats.updateRailData(2, "modem", "cellular", 150, 610);
++        stats.updateRailData(1, "radio", "cellular", 200, 30);
++        assertEquals(10, stats.getCellularTotalEnergyUseduWs());
++        stats.updateRailData(1, "radio", "cellular", 300, 70);
++        stats.updateRailData(3, "wlan", "wifi", 300, 425);
++        assertEquals(50, stats.getCellularTotalEnergyUseduWs());
++        assertEquals(25, stats.getWifiTotalEnergyUseduWs());
++    }
++
++    @Test
++    public void controllerRailEnergy_recordedOnceInCorrectHistoryFields() {
++        MockClock clock = new MockClock();
++        PowerProfile profile = mock(PowerProfile.class);
++        when(profile.getNumDisplays()).thenReturn(1);
++        when(profile.getAveragePower(PowerProfile.POWER_MODEM_CONTROLLER_OPERATING_VOLTAGE))
++                .thenReturn(4000.0);
++        when(profile.getAveragePower(PowerProfile.POWER_WIFI_CONTROLLER_OPERATING_VOLTAGE))
++                .thenReturn(3000.0);
++        MockBatteryStatsImpl stats = new MockBatteryStatsImpl(clock, null,
++                new Handler(Looper.getMainLooper()), profile);
++        stats.setOnBatteryInternal(true);
++        stats.forceRecordAllHistory();
++        doAnswer(invocation -> {
++            RailStats rails = invocation.getArgument(0);
++            rails.updateRailData(1, "radio", "cellular", 1000, 7_200_000);
++            rails.updateRailData(2, "wlan", "wifi", 1000, 2_700_000);
++            return null;
++        }).when(stats.mEnergyConsumerRetriever).fillRailDataStats(any(RailStats.class));
++
++        NetworkStatsManager network = mock(NetworkStatsManager.class);
++        synchronized (stats) {
++            stats.updateRailStatsLocked();
++        }
++        // Consume both rails twice without a second meter update.
++        for (int i = 0; i < 2; i++) {
++            clock.advance(1200);
++            stats.noteModemControllerActivity(new ModemActivityInfo(clock.realtime, 0, 0,
++                    new int[ModemActivityInfo.getNumTxPowerLevels()], 0),
++                    clock.realtime, clock.uptime, network);
++            clock.advance(1200);
++            stats.updateWifiState(new WifiActivityEnergyInfo(clock.realtime,
++                    WifiActivityEnergyInfo.STACK_STATE_STATE_ACTIVE, 0, 0, 0, 0),
++                    clock.realtime, clock.uptime, network);
++        }
++
++        double modem = 0;
++        double wifi = 0;
++        try (BatteryStatsHistoryIterator it =
++                stats.iterateBatteryStatsHistory(0, MonotonicClock.UNDEFINED)) {
++            while (it.hasNext()) {
++                HistoryItem item = it.next();
++                modem = item.modemRailChargeMah;
++                wifi = item.wifiRailChargeMah;
++            }
++        }
++        // uWs / V / 3,600,000 = mAh.
++        assertEquals(0.5, modem, 0.0);
++        assertEquals(0.25, wifi, 0.0);
++    }
+ 
+     @DisabledOnRavenwood
+     @EnableFlags(Flags.FLAG_BATTERY_STATS_SCREEN_STATE_EVENT)
+diff --git a/ravenwood/texts/ravenwood-annotation-allowed-classes.txt b/ravenwood/texts/ravenwood-annotation-allowed-classes.txt
+--- a/ravenwood/texts/ravenwood-annotation-allowed-classes.txt
++++ b/ravenwood/texts/ravenwood-annotation-allowed-classes.txt
+@@ -715,6 +715,7 @@
+ com.android.internal.os.PowerStats
+ com.android.internal.os.ProcLocksReader
+ com.android.internal.os.ProcStatsUtil
++com.android.internal.os.RailStats
+ com.android.internal.os.RuntimeInit
+ com.android.internal.os.SomeArgs
+ com.android.internal.os.StoragedUidIoStatsReader

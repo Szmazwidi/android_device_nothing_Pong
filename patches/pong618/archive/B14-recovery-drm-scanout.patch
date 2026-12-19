@@ -1,0 +1,136 @@
+diff --git a/minui/graphics_drm.cpp b/minui/graphics_drm.cpp
+index bc732119..baf4ad90 100644
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include "graphics_drm.h"
+ 
++#include <errno.h>
+ #include <fcntl.h>
+ #include <poll.h>
+ #include <stdio.h>
+@@ -193,11 +194,10 @@ void MinuiBackendDrm::Blank(bool blank, DrmConnector index) {
+ 
+   if (blank) {
+     DrmDisableCrtc(drm_fd, drmInterface->monitor_crtc);
+-  } else {
+-    DrmEnableCrtc(drm_fd, drmInterface->monitor_crtc,
+-                  drmInterface->GRSurfaceDrms[drmInterface->current_buffer],
+-                  &drmInterface->monitor_connector->connector_id);
+-
++  } else if (DrmEnableCrtc(drm_fd, drmInterface->monitor_crtc,
++                           drmInterface->GRSurfaceDrms[1 - drmInterface->current_buffer],
++                           &drmInterface->monitor_connector->connector_id)) {
++    // current_buffer is the surface handed to the caller for drawing.
+     active_display = index;
+   }
+ }
+@@ -209,34 +209,21 @@ bool MinuiBackendDrm::HasMultipleConnectors() {
+ static drmModeCrtc* find_crtc_for_connector(int fd, drmModeRes* resources,
+                                             drmModeConnector* connector) {
+   // Find the encoder. If we already have one, just use it.
+-  drmModeEncoder* encoder;
+   if (connector->encoder_id) {
+-    encoder = drmModeGetEncoder(fd, connector->encoder_id);
+-  } else {
+-    encoder = nullptr;
+-  }
+-
+-  int32_t crtc;
+-  if (encoder && encoder->crtc_id) {
+-    crtc = encoder->crtc_id;
+-    drmModeFreeEncoder(encoder);
+-    return drmModeGetCrtc(fd, crtc);
++    if (auto* encoder = drmModeGetEncoder(fd, connector->encoder_id)) {
++      uint32_t crtc = encoder->crtc_id;
++      drmModeFreeEncoder(encoder);
++      if (crtc) return drmModeGetCrtc(fd, crtc);
++    }
+   }
+ 
+   // Didn't find anything, try to find a crtc and encoder combo.
+-  crtc = -1;
+   for (int i = 0; i < connector->count_encoders; i++) {
+-    encoder = drmModeGetEncoder(fd, connector->encoders[i]);
+-
+-    if (encoder) {
++    if (auto* encoder = drmModeGetEncoder(fd, connector->encoders[i])) {
++      uint32_t possible = encoder->possible_crtcs;
++      drmModeFreeEncoder(encoder);
+       for (int j = 0; j < resources->count_crtcs; j++) {
+-        if (!(encoder->possible_crtcs & (1 << j))) continue;
+-        crtc = resources->crtcs[j];
+-        break;
+-      }
+-      if (crtc >= 0) {
+-        drmModeFreeEncoder(encoder);
+-        return drmModeGetCrtc(fd, crtc);
++        if (j < 32 && (possible & (1U << j))) return drmModeGetCrtc(fd, resources->crtcs[j]);
+       }
+     }
+   }
+@@ -288,8 +275,11 @@ bool MinuiBackendDrm::FindAndSetMonitor(int fd, drmModeRes* resources) {
+   for (int i = 0; i < arraysize(kConnectorPriority) && drmConnectors.size() < DRM_MAX; i++) {
+     auto connectors = find_used_connector_by_type(fd, resources, kConnectorPriority[i]);
+     for (auto connector : connectors) {
+-      drmConnectors.push_back(connector);
+-      if (drmConnectors.size() >= DRM_MAX) break;
++      if (drmConnectors.size() < DRM_MAX) {
++        drmConnectors.push_back(connector);
++      } else {
++        drmModeFreeConnector(connector);
++      }
+     }
+   }
+ 
+@@ -322,13 +312,12 @@ bool MinuiBackendDrm::FindAndSetMonitor(int fd, drmModeRes* resources) {
+ }
+ 
+ void MinuiBackendDrm::DisableNonMainCrtcs(int fd, drmModeRes* resources, drmModeCrtc* main_crtc) {
+-  for (int i = 0; i < resources->count_connectors; i++) {
+-    drmModeConnector* connector = drmModeGetConnector(fd, resources->connectors[i]);
+-    drmModeCrtc* crtc = find_crtc_for_connector(fd, resources, connector);
+-    if (crtc->crtc_id != main_crtc->crtc_id) {
+-      DrmDisableCrtc(fd, crtc);
++  for (int i = 0; i < resources->count_crtcs; i++) {
++    if (resources->crtcs[i] == main_crtc->crtc_id) continue;
++    if (auto* crtc = drmModeGetCrtc(fd, resources->crtcs[i])) {
++      if (crtc->mode_valid) DrmDisableCrtc(fd, crtc);
++      drmModeFreeCrtc(crtc);
+     }
+-    drmModeFreeCrtc(crtc);
+   }
+ }
+ 
+@@ -354,7 +343,8 @@ GRSurface* MinuiBackendDrm::Init() {
+ 
+     /* Use this device if it has at least one connected monitor. */
+     if (res->count_crtcs > 0 && res->count_connectors > 0) {
+-      if (find_first_connected_connector(fd.get(), res)) {
++      if (auto* connected = find_first_connected_connector(fd.get(), res)) {
++        drmModeFreeConnector(connected);
+         drm_fd = fd.release();
+         break;
+       }
+@@ -445,7 +435,11 @@ GRSurface* MinuiBackendDrm::Flip() {
+       .events = POLLIN
+     };
+ 
+-    if (poll(&fds, 1, -1) == -1 || !(fds.revents & POLLIN)) {
++    int ready;
++    do {
++      ready = poll(&fds, 1, -1);
++    } while (ready < 0 && errno == EINTR);
++    if (ready == -1 || !(fds.revents & POLLIN)) {
+       perror("Failed to poll() on drm fd");
+       break;
+     }
+@@ -473,6 +467,7 @@ MinuiBackendDrm::~MinuiBackendDrm() {
+       drmModeFreeCrtc(drm[i].monitor_crtc);
+       drmModeFreeConnector(drm[i].monitor_connector);
+     }
++    for (auto& surface : drm[i].GRSurfaceDrms) surface.reset();
+   }
+   close(drm_fd);
+   drm_fd = -1;

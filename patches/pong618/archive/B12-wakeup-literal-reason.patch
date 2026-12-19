@@ -1,0 +1,23 @@
+Subject: [PATCH] PM: preserve literal wakeup source names in suspend abort logs
+
+pm_get_active_wakeup_sources() has already rendered the reason.
+Pass it as text to the wakeup reason logger, as the adjacent PM log
+does. A name such as rmnet_ipa%d must survive both records unchanged.
+
+Observed on Pong, NXP175 A, attempt 8. This does not change suspend
+admission, wakeup source names, timeouts or the first-reason rule.
+
+Local Pong change.
+---
+diff --git a/drivers/base/power/wakeup.c b/drivers/base/power/wakeup.c
+--- a/drivers/base/power/wakeup.c
++++ b/drivers/base/power/wakeup.c
+@@ -928,7 +928,7 @@ bool pm_wakeup_pending(void)
+ 		pm_print_active_wakeup_sources();
+ 		pm_get_active_wakeup_sources(suspend_abort,
+ 					     MAX_SUSPEND_ABORT_LEN);
+-		log_suspend_abort_reason(suspend_abort);
++		log_suspend_abort_reason("%s", suspend_abort);
+ 		pr_info("PM: %s\n", suspend_abort);
+ 	}
+ 

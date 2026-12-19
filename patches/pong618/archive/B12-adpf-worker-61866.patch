@@ -1,0 +1,99 @@
+Subject: [PATCH] power: keep ADPF timeout IDs paired with their payloads
+
+Capture the ID under the package lock so a concurrent producer cannot
+schedule a different timeout in its place. Check pool shutdown and the
+earliest deadline under the queue lock on every wakeup. Keep callbacks
+outside the queue lock. No scheduler policy, privileges or vote change.
+
+Local fix on 740e8d435e807bf742518f40f3086b4ea19acc11.
+Original AOSP worker by David Kimmel, e2220ed09fd6c58a125b8ab6f988175108641dbd.
+SPDX-License-Identifier: Apache-2.0
+---
+diff --git a/power-libperfmgr/aidl/BackgroundWorker.cpp b/power-libperfmgr/aidl/BackgroundWorker.cpp
+index 7e86f70..12740b1 100644
+--- a/power-libperfmgr/aidl/BackgroundWorker.cpp
++++ b/power-libperfmgr/aidl/BackgroundWorker.cpp
+@@ -84,47 +84,27 @@ void PriorityQueueWorkerPool::schedule(int64_t templateQueueWorkerId, int64_t pa
+ }
+ 
+ void PriorityQueueWorkerPool::loop() {
+-    Package package;
+-    while (mRunning) {
++    for (;;) {
+         std::unique_lock<std::mutex> lock(mMutex);
+-        // Default to longest wait possible without overflowing if there is
+-        // nothing to work on in the queue
+-        std::chrono::steady_clock::time_point deadline =
+-                std::chrono::steady_clock::time_point::max();
+-
+-        // Use next item to work on deadline if available
+-        if (!mPackageQueue.empty()) {
+-            deadline = mPackageQueue.top().deadline;
+-        }
+-
+-        // Wait until signal or deadline
+-        mCv.wait_until(lock, deadline, [&]() {
+-            // Check if stop running requested, if so return now
+-            if (!mRunning)
+-                return true;
+-
+-            // Check if nothing in queue (e.g. spurious wakeup), wait as long as possible again
++        // Check both shutdown and the current head under the queue lock after
++        // every wakeup. A producer can insert an earlier deadline while we wait.
++        while (mRunning) {
+             if (mPackageQueue.empty()) {
+-                deadline = std::chrono::steady_clock::time_point::max();
+-                return false;
++                mCv.wait(lock);
++                continue;
+             }
+-
+-            // Something in queue, use that as next deadline
+-            deadline = mPackageQueue.top().deadline;
+-            // Check if deadline is in the future still, continue waiting with updated deadline
+-            if (deadline > std::chrono::steady_clock::now())
+-                return false;
+-            // Next work entry's deadline is in the past or exactly now, time to work on it
+-            return true;
+-        });
++            const auto deadline = mPackageQueue.top().deadline;
++            if (deadline <= std::chrono::steady_clock::now()) {
++                break;
++            }
++            mCv.wait_until(lock, deadline);
++        }
+ 
+         if (!mRunning)
+-            break;
+-        if (mPackageQueue.empty())
+-            continue;
++            return;
+ 
+         // Copy work entry from queue and unlock
+-        package = mPackageQueue.top();
++        const Package package = mPackageQueue.top();
+         mPackageQueue.pop();
+         lock.unlock();
+ 
+diff --git a/power-libperfmgr/aidl/BackgroundWorker.h b/power-libperfmgr/aidl/BackgroundWorker.h
+index 5d070e1..3161e21 100644
+--- a/power-libperfmgr/aidl/BackgroundWorker.h
++++ b/power-libperfmgr/aidl/BackgroundWorker.h
+@@ -105,12 +105,14 @@ class TemplatePriorityQueueWorker {
+ 
+     void schedule(const PACKAGE &package,
+                   std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now()) {
++        int64_t packageId;
+         {
+             std::lock_guard<std::mutex> lock(mMutex);
+-            ++mPackageIdCounter;
+-            mPackages.emplace(mPackageIdCounter, package);
++            packageId = ++mPackageIdCounter;
++            mPackages.emplace(packageId, package);
+         }
+-        mWorker->schedule(mCallbackId, mPackageIdCounter, t);
++        // Another producer may enqueue a different timeout after we release mMutex.
++        mWorker->schedule(mCallbackId, packageId, t);
+     }
+ 
+   private:

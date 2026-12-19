@@ -1,0 +1,15 @@
+diff --git a/libs/hostgraphics/include/ui/GraphicBuffer.h b/libs/hostgraphics/include/ui/GraphicBuffer.h
+index cda45e4660ca..fade1772ade8 100644
+--- a/libs/hostgraphics/include/ui/GraphicBuffer.h
++++ b/libs/hostgraphics/include/ui/GraphicBuffer.h
+@@ -71,6 +71,10 @@ public:
+         return OK;
+     }
+ 
++    status_t unlock() {
++        return unlockAsync(nullptr);
++    }
++
+     status_t unlockAsync(int* fenceFd) {
+         return OK;
+     }

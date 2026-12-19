@@ -1,0 +1,30 @@
+diff --git a/suspend/aidl/default/SystemSuspend.cpp b/suspend/aidl/default/SystemSuspend.cpp
+index 5e16eba..1113712 100644
+--- a/suspend/aidl/default/SystemSuspend.cpp
++++ b/suspend/aidl/default/SystemSuspend.cpp
+@@ -144,10 +144,21 @@ static struct SuspendTime readSuspendTime(int fd) {
+         return {0ns, 0ns};
+     }
+ 
+-    return {std::chrono::duration_cast<std::chrono::nanoseconds>(
+-                std::chrono::duration<double>(suspendOverhead)),
+-            std::chrono::duration_cast<std::chrono::nanoseconds>(
+-                std::chrono::duration<double>(suspendTime))};
++    using FloatingNanos = std::chrono::duration<double, std::nano>;
++    const FloatingNanos overhead = std::chrono::duration<double>(suspendOverhead);
++    const FloatingNanos sleep = std::chrono::duration<double>(suspendTime);
++    // The signed 64-bit maximum rounds up to 2^63 as a double.
++    // Check both values before converting either to an integral duration.
++    const auto representable = [](FloatingNanos value) {
++        return value.count() >= 0 &&
++               value.count() < static_cast<double>(std::chrono::nanoseconds::max().count());
++    };
++    if (!representable(overhead) || !representable(sleep)) {
++        LOG(ERROR) << "out-of-range suspend time " << content;
++        return {0ns, 0ns};
++    }
++    return {std::chrono::duration_cast<std::chrono::nanoseconds>(overhead),
++            std::chrono::duration_cast<std::chrono::nanoseconds>(sleep)};
+ }
+ 
+ SystemSuspend::SystemSuspend(unique_fd wakeupCountFd, unique_fd stateFd, unique_fd suspendStatsFd,

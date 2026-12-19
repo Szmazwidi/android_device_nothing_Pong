@@ -1,0 +1,145 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -515,6 +515,7 @@
+ 	struct pong_bat_pending		pending;
+ 	int				ack_result;
+ 	u32				ack_value;
++	u32				ack_epoch;
+ };
+ 
+ static const int battery_prop_map[BATT_PROP_MAX] = {
+@@ -795,6 +796,21 @@
+ 	return rc;
+ }
+ 
++/* Caller holds state_sem for write. Invalidate the current transport epoch. */
++static void pong_bat_abort_xfer(struct battery_chg_dev *bcdev)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&bcdev->ack_lock, flags);
++	bcdev->ack_epoch++;
++	if (bcdev->pending.active) {
++		bcdev->ack_result = -ENOTCONN;
++		bcdev->pending.active = false;
++		complete(&bcdev->ack);
++	}
++	spin_unlock_irqrestore(&bcdev->ack_lock, flags);
++}
++
+ static int battery_chg_xfer(struct battery_chg_dev *bcdev, void *data,
+ 				int len, u32 *fresh_value)
+ {
+@@ -802,6 +818,7 @@
+ 	const struct battery_charger_req_msg *req = data;
+ 	unsigned long flags;
+ 	bool property;
++	u32 epoch;
+ 	int rc;
+ 
+ 	/* Keep the laboratory allowlist unchanged, including while offline. */
+@@ -816,7 +833,15 @@
+ 	    (req->property_id == USB_ONLINE || req->property_id == USB_ADAP_TYPE))))
+ 		return -EINVAL;
+ 
++	/* Serialize senders before taking state_sem. Do not retain state_sem
++	 * while waiting for RX: SSR/PDR callbacks hold provider client_lock.
++	 */
++	mutex_lock(&bcdev->rw_lock);
+ 	down_read(&bcdev->state_sem);
++	if (!bcdev->initialized) {
++		rc = -ENODEV;
++		goto unlock_state;
++	}
+ 	if (atomic_read(&bcdev->state) == PMIC_GLINK_STATE_DOWN ||
+ 	    (bcdev->debug_battery_detected && bcdev->block_tx)) {
+ 		/* Retain the existing cached-read fallback. Never fake notify ACK. */
+@@ -824,12 +849,11 @@
+ 		     hdr->opcode == BC_USB_STATUS_GET ||
+ 		     hdr->opcode == BC_WLS_STATUS_GET ||
+ 		     hdr->opcode == BC_WLS_FW_GET_VERSION) ? 0 : -ENOTCONN;
+-		up_read(&bcdev->state_sem);
+-		return rc;
+-	}
+-
+-	mutex_lock(&bcdev->rw_lock);
++		goto unlock_state;
++	}
++
+ 	spin_lock_irqsave(&bcdev->ack_lock, flags);
++	epoch = bcdev->ack_epoch;
+ 	reinit_completion(&bcdev->ack);
+ 	bcdev->pending = (struct pong_bat_pending) {
+ 		.active = true, .property = property, .opcode = hdr->opcode,
+@@ -839,6 +863,7 @@
+ 	spin_unlock_irqrestore(&bcdev->ack_lock, flags);
+ 
+ 	rc = pong417_telemetry_write(bcdev->client, data, len);
++	up_read(&bcdev->state_sem);
+ 	if (!rc) {
+ 		if (!wait_for_completion_timeout(&bcdev->ack,
+ 					msecs_to_jiffies(BC_WAIT_TIME_MS))) {
+@@ -846,7 +871,7 @@
+ 			rc = -ETIMEDOUT;
+ 		} else {
+ 			spin_lock_irqsave(&bcdev->ack_lock, flags);
+-			rc = bcdev->ack_result;
++			rc = epoch == bcdev->ack_epoch ? bcdev->ack_result : -ENOTCONN;
+ 			if (!rc && fresh_value)
+ 				*fresh_value = bcdev->ack_value;
+ 			spin_unlock_irqrestore(&bcdev->ack_lock, flags);
+@@ -856,7 +881,11 @@
+ 	bcdev->pending.active = false;
+ 	spin_unlock_irqrestore(&bcdev->ack_lock, flags);
+ 	mutex_unlock(&bcdev->rw_lock);
++	return rc;
++
++unlock_state:
+ 	up_read(&bcdev->state_sem);
++	mutex_unlock(&bcdev->rw_lock);
+ 	return rc;
+ }
+ 
+@@ -997,12 +1026,13 @@
+ 		return;
+ 	}
+ 	atomic_set(&bcdev->state, state);
++	if (state == PMIC_GLINK_STATE_UP) {
++		schedule_work(&bcdev->subsys_up_work);
++	} else if (state == PMIC_GLINK_STATE_DOWN) {
++		pong_bat_abort_xfer(bcdev);
++		bcdev->notify_en = false;
++	}
+ 	up_write(&bcdev->state_sem);
+-
+-	if (state == PMIC_GLINK_STATE_UP)
+-		schedule_work(&bcdev->subsys_up_work);
+-	else if (state == PMIC_GLINK_STATE_DOWN)
+-		bcdev->notify_en = false;
+ }
+ 
+ /**
+@@ -4633,7 +4663,11 @@
+ 	down_write(&bcdev->state_sem);
+ 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
+ 	bcdev->initialized = false;
++	pong_bat_abort_xfer(bcdev);
+ 	up_write(&bcdev->state_sem);
++	/* Drain the serialized request before unregistering the GLINK client. */
++	mutex_lock(&bcdev->rw_lock);
++	mutex_unlock(&bcdev->rw_lock);
+ 
+ 	pmic_glink_unregister_client(bcdev->client);
+ 	cancel_work_sync(&bcdev->usb_type_work);
+@@ -4654,7 +4688,11 @@
+ 	down_write(&bcdev->state_sem);
+ 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
+ 	bcdev->initialized = false;
++	pong_bat_abort_xfer(bcdev);
+ 	up_write(&bcdev->state_sem);
++	/* Drain the serialized request before unregistering the GLINK client. */
++	mutex_lock(&bcdev->rw_lock);
++	mutex_unlock(&bcdev->rw_lock);
+ 
+ 	if (bcdev->notifier_cookie)
+ 		panel_event_notifier_unregister(bcdev->notifier_cookie);

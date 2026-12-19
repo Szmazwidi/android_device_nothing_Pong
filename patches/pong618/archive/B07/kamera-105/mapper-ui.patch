@@ -1,0 +1,82 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -120,6 +120,16 @@
+         "libmath",
+     ],
+ 
++}
++
++// Only the vendor variant consumes this optional source group.
++filegroup {
++    name: "libui_legacy_mapper_srcs",
++    visibility: ["//visibility:private"],
++    srcs: select(soong_config_variable("libui", "legacy_mapper_lock"), {
++        true: ["LegacyMapper.cpp"],
++        default: [],
++    }),
+ }
+ 
+ cc_library_shared {
+@@ -227,6 +237,7 @@
+     target: {
+         vendor: {
+             cflags: ["-DLIBUI_IN_VNDK"],
++            srcs: [":libui_legacy_mapper_srcs"],
+             exclude_srcs: [
+             ],
+             exclude_header_libs: [
+--- /dev/null
++++ b/LegacyMapper.cpp
+@@ -0,0 +1,52 @@
++/*
++ * Copyright (C) 2024 The LineageOS Project
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted from hardware/lineage/compat/libui/GraphicBufferMapper.cpp.
++ * Keep the legacy calling convention in vendor libui only. Use
++ * LockResult for optional outputs and propagate a failed fence wait.
++ */
++
++#include <cerrno>
++#include <cstdint>
++#include <sync/sync.h>
++#include <ui/GraphicBufferMapper.h>
++#include <utils/Errors.h>
++
++#ifndef LIBUI_IN_VNDK
++#error "Legacy mapper entry points are restricted to vendor libui"
++#endif
++
++namespace android {
++
++// Keep the modern class declaration identical in every translation unit.
++extern "C" status_t legacyMapperLock(GraphicBufferMapper*, buffer_handle_t, uint32_t,
++                                     const Rect&, void**, int32_t*, int32_t*)
++        __asm__("_ZN7android19GraphicBufferMapper4lockEPK13native_handlejRKNS_4RectEPPvPiS9_");
++extern "C" status_t legacyMapperUnlock(GraphicBufferMapper*, buffer_handle_t)
++        __asm__("_ZN7android19GraphicBufferMapper6unlockEPK13native_handle");
++
++status_t legacyMapperLock(GraphicBufferMapper* mapper, buffer_handle_t handle, uint32_t usage,
++                          const Rect& bounds, void** address, int32_t* bytesPerPixel,
++                          int32_t* bytesPerStride) {
++    if (!address) return BAD_VALUE;
++    auto result = mapper->lock(handle, static_cast<int64_t>(usage), bounds);
++    if (!result.has_value()) return result.asStatus();
++
++    const auto& locked = result.value();
++    *address = locked.address;
++    if (bytesPerPixel) *bytesPerPixel = locked.bytesPerPixel;
++    if (bytesPerStride) *bytesPerStride = locked.bytesPerStride;
++    return OK;
++}
++
++status_t legacyMapperUnlock(GraphicBufferMapper* mapper, buffer_handle_t handle) {
++    base::unique_fd fence;
++    status_t status = mapper->unlock(handle, &fence);
++    if (status != OK) return status;
++    if (fence.get() >= 0 && sync_wait(fence.get(), -1) < 0) return -errno;
++    return OK;
++}
++
++} // namespace android

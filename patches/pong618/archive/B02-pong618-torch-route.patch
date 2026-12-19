@@ -1,0 +1,170 @@
+diff --git a/configs/camera/Android.bp b/configs/camera/Android.bp
+index 9669efd..84902bc 100644
+--- a/configs/camera/Android.bp
++++ b/configs/camera/Android.bp
+@@ -6,7 +6,11 @@
+ 
+ cc_library_static {
+     name: "libcameraservice_extension.Pong",
+-    srcs: ["CameraProviderExtension.cpp"],
++    srcs: select(soong_config_variable("pong_camera", "torch_618"), {
++        true: ["CameraProviderExtension618.cpp"],
++        default: ["CameraProviderExtension.cpp"],
++    }),
++    shared_libs: ["liblog"],
+     include_dirs: [
+         "frameworks/av/services/camera/libcameraservice/common"
+     ],
+diff --git a/init/ueventd.qcom.rc b/init/ueventd.qcom.rc
+index c23e3f9..7549454 100644
+--- a/init/ueventd.qcom.rc
++++ b/init/ueventd.qcom.rc
+@@ -597,6 +597,9 @@ subsystem mem_buf_vm
+ /sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0  brightness 0660 cameraserver camera
+ /sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_1  brightness 0660 cameraserver camera
+ /sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0 brightness 0660 cameraserver camera
++# Linux 6.18 SPMI topology
++/sys/devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0  brightness 0660 cameraserver camera
++/sys/devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_3  brightness 0660 cameraserver camera
+ 
+ # Virtualization Attributes
+ /dev/gunyah                 0666   root     root
+diff --git a/sepolicy/vendor/cameraserver.te b/sepolicy/vendor/cameraserver.te
+index b72ab33..e7950e5 100644
+--- a/sepolicy/vendor/cameraserver.te
++++ b/sepolicy/vendor/cameraserver.te
+@@ -1,2 +1,3 @@
+ allow cameraserver sysfs_torch:file rw_file_perms;
++allow cameraserver vendor_sysfs_pong_torch_status:file { getattr open read };
+ allow cameraserver sysfs_leds:dir r_dir_perms;
+diff --git a/sepolicy/vendor/file.te b/sepolicy/vendor/file.te
+index 8449483..c600d85 100644
+--- a/sepolicy/vendor/file.te
++++ b/sepolicy/vendor/file.te
+@@ -2,4 +2,5 @@
+ type vendor_persist_goodix_file, file_type;
+ 
+ type sysfs_kgsl_gpuclk, sysfs_type, fs_type;
+-type sysfs_torch, sysfs_type, fs_type;
+\ No newline at end of file
++type sysfs_torch, sysfs_type, fs_type;
++type vendor_sysfs_pong_torch_status, sysfs_type, fs_type;
+\ No newline at end of file
+diff --git a/sepolicy/vendor/genfs_contexts b/sepolicy/vendor/genfs_contexts
+index 02be3ff..1b0355a 100644
+--- a/sepolicy/vendor/genfs_contexts
++++ b/sepolicy/vendor/genfs_contexts
+@@ -47,6 +47,10 @@ genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,
+ genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_1/brightness          u:object_r:sysfs_torch:s0
+ genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_1/max_brightness      u:object_r:sysfs_torch:s0
+ genfscon sysfs /devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_0/brightness         u:object_r:sysfs_torch:s0
++# Linux 6.18 SPMI topology
++genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0/brightness          u:object_r:sysfs_torch:s0
++genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_3/brightness          u:object_r:sysfs_torch:s0
++genfscon sysfs /devices/platform/soc/c400000.spmi/spmi-0/0-02/c42d000.spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_2/brightness         u:object_r:vendor_sysfs_pong_torch_status:s0
+ 
+ # Linux6.18 device paths observed by SystemSuspend; statistics only, no new allow rules.
+ genfscon sysfs /devices/platform/soc/1c00000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0/mhi_1103_00.01.00/wakeup u:object_r:sysfs_wakeup:s0
+diff --git a/configs/camera/CameraProviderExtension618.cpp b/configs/camera/CameraProviderExtension618.cpp
+new file mode 100644
+index 0000000..6a944f5
+--- /dev/null
++++ b/configs/camera/CameraProviderExtension618.cpp
+@@ -0,0 +1,84 @@
++/*
++ * Copyright (C) 2024 LibreMobileOS Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ */
++#include "CameraProviderExtension.h"
++#include <cerrno>
++#include <fstream>
++#include <log/log.h>
++
++namespace {
++constexpr char kSwitch[] = "/sys/class/leds/led:switch_2/brightness";
++constexpr const char* kChannels[] = {
++    "/sys/class/leds/led:torch_0/brightness",
++    "/sys/class/leds/led:torch_3/brightness",
++};
++constexpr int kDefault = 50;
++constexpr int kMaximum = 230;
++// Pong's active torch channels specify qcom,ires-ua = 12500. The driver
++// rounds this to 13 mA when it clamps a nonzero request to its minimum.
++constexpr int kMinimumCurrent = 13;
++// CameraProviderManager serializes the extension calls with mInterfaceMutex.
++int lastLevel = 0;
++
++int readLevel(const char* path) {
++    std::ifstream file(path);
++    int level;
++    return (file >> level) ? level : -EIO;
++}
++
++bool writeLevel(const char* path, int value) {
++    std::ofstream file(path);
++    file << value;
++    file.close();
++    if (file.fail()) ALOGE("Torch write failed: %s", path);
++    return !file.fail();
++}
++
++bool matchesLevel(int requested, int measured) {
++    return measured == requested || (requested < kMinimumCurrent && measured == kMinimumCurrent);
++}
++}
++
++bool supportsTorchStrengthControlExt() { return true; }
++bool supportsSetTorchModeExt() { return false; }
++int32_t getTorchMaxStrengthLevelExt() { return kMaximum; }
++int32_t getTorchDefaultStrengthLevelExt() { return kDefault; }
++
++int32_t getTorchStrengthLevelExt() {
++    int gate = readLevel(kSwitch);
++    if (gate < 0) return -EIO;
++    if (gate == 0) return kDefault;
++    // The PMIC rounds low currents. Camera2 reports the requested logical level.
++    int level = readLevel(kChannels[0]);
++    if (level != readLevel(kChannels[1])) return -EIO;
++    if (lastLevel > 0 && matchesLevel(lastLevel, level)) return lastLevel;
++    return level > 0 && level <= kMaximum ? level : -EIO;
++}
++
++int32_t setTorchStrengthLevelCheckedExt(int32_t level, bool enabled) {
++    // The camera provider owns switch_2. A zero sysfs write detaches LED triggers.
++    if (!enabled) {
++        lastLevel = 0;
++        return 0;
++    }
++    if (level <= 0 || level > kMaximum) return -EINVAL;
++    lastLevel = 0;
++    for (const char* path : kChannels) {
++        if (!writeLevel(path, level)) return -EIO;
++    }
++    // Both channels are in the same PMIC symmetry group. Read them after
++    // programming the pair, once the driver has recalculated their currents.
++    int actual = readLevel(kChannels[0]);
++    if (actual != readLevel(kChannels[1]) || !matchesLevel(level, actual)) return -EIO;
++    lastLevel = level;
++    return 0;
++}
++
++void setTorchStrengthLevelExt(int32_t level, bool enabled) {
++    (void)setTorchStrengthLevelCheckedExt(level, enabled);
++}
++void setTorchModeExt(bool enabled) {
++    setTorchStrengthLevelExt(kDefault, enabled);
++}
+diff --git a/device.mk b/device.mk
+--- a/device.mk
++++ b/device.mk
+@@ -109,6 +109,9 @@
+ 
+ $(call soong_config_set,camera,package_name,com.nothing.camera)
+ $(call soong_config_set,libcameraservice,ext_lib,//$(LOCAL_PATH):libcameraservice_extension.Pong)
++ifeq ($(TARGET_PONG_KERNEL),6.18)
++$(call soong_config_set_bool,pong_camera,torch_618,true)
++endif
+ 
+ # Charging
+ PRODUCT_PACKAGES += \

@@ -1,0 +1,64 @@
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -128,6 +128,35 @@
+         .replace_needed('libtinyxml2.so', 'libtinyxml2-v34.so'),
+ }  # fmt: skip
+ 
++
++def write_camera_extensions(ctx, _packages_ctx):
++    # The AOSP advanced sample has the same module name as the stock JAR.
++    # Keep the filename referenced by system_ext/etc/permissions unchanged.
++    ctx.bp_out.write("""
++// Select PongCameraExtensions only with a working Nothing OfflineProc stack.
++// The Night processor requires offlineproc_jni and the media.offline service.
++prebuilt_etc {
++    name: "PongCameraExtensionsXml",
++    src: "proprietary/system_ext/etc/permissions/advancedSample_camera_extensions.xml",
++    filename_from_src: true,
++    sub_dir: "permissions",
++    system_ext_specific: true,
++}
++
++dex_import {
++    name: "PongCameraExtensions",
++    owner: "nothing",
++    stem: "androidx.camera.extensions.impl.advanced",
++    jars: ["proprietary/system_ext/framework/androidx.camera.extensions.impl.advanced.jar"],
++    system_ext_specific: true,
++    required: [
++        "PongCameraExtensionsXml",
++        "libencoderjpeg_jni",
++    ],
++}
++""")
++
++
+ module = ExtractUtilsModule(
+     'Pong',
+     'nothing',
+@@ -135,6 +164,11 @@
+     lib_fixups=lib_fixups,
+     namespace_imports=namespace_imports,
+     add_firmware_proprietary_file=False,
++    skip_main_proprietary_file=True,
++)
++module.add_proprietary_file(
++    'proprietary-files.txt',
++    post_makefile_generation_fn=write_camera_extensions,
+ )
+ 
+ if __name__ == '__main__':
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -236,9 +236,9 @@
+ vendor/lib64/vendor.qti.hardware.bluetooth_sar@1.1.so|961ac00d1f53eb643c234d7c73871eb0b3bc00d4
+ 
+ # Camera
+-system_ext/etc/permissions/advancedSample_camera_extensions.xml|c3c32c0a49cbfa6c65a4b13e17efbc5069297789
++system_ext/etc/permissions/advancedSample_camera_extensions.xml;EXTRACT_ONLY|c3c32c0a49cbfa6c65a4b13e17efbc5069297789
+ system_ext/etc/permissions/com.nothing.feature.xml|6c5cbbca0bcd820e5d52e12f2d549403e7ee4b95
+-system_ext/framework/androidx.camera.extensions.impl.advanced.jar|ddf7eecf91bf9770641d0a5e2fbec1e2afc87f7c
++system_ext/framework/androidx.camera.extensions.impl.advanced.jar;EXTRACT_ONLY|ddf7eecf91bf9770641d0a5e2fbec1e2afc87f7c
+ system_ext/lib64/libencoderjpeg_jni.so|989dfbc4d37f9f3600138130310afc75920dd6af
+ vendor/bin/hw/vendor.qti.camera.provider@2.7-service_64|e6153f0cdbb8217cb221a38950b4e5a2445930ff|c38f2fb569533b245716c014995cdf1c463a17b8
+ vendor/etc/camera/camerainfo.xml|4b19d326005584599d6173b4052e2279ce758cb8

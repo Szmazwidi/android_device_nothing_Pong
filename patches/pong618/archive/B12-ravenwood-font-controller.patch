@@ -1,0 +1,14 @@
+diff --git a/ravenwood/texts/ravenwood-framework-policies.txt b/ravenwood/texts/ravenwood-framework-policies.txt
+--- a/ravenwood/texts/ravenwood-framework-policies.txt
++++ b/ravenwood/texts/ravenwood-framework-policies.txt
+@@ -7,6 +7,10 @@
+ # Note: The "rename" directive must use slashes (/) as a package name separator.
+ rename com/.*/nano/   devicenano/
+ rename android/.*/nano/   devicenano/
++
++# DerpFest Typeface calls FontController during Ravenwood font initialization.
++class com.android.internal.util.android.FontController keepclass  # no-pta
++class com.android.internal.util.android.FontController$TypefaceFactory keepclass  # no-pta
+ 
+ # StatsD auto-generated
+ class com.android.internal.util.FrameworkStatsLog keepclass  # no-pta

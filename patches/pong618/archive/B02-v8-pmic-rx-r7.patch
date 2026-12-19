@@ -1,0 +1,11 @@
+--- a/drivers/soc/qcom/qti_pmic_glink.c
++++ b/drivers/soc/qcom/qti_pmic_glink.c
+@@ -537,7 +537,7 @@
+ 	unsigned long flags;
+ 	struct pmic_glink_buf *pbuf;
+ 
+-	if (len < (int)sizeof(struct pmic_glink_hdr)) {
++	if (!data || len < (int)sizeof(struct pmic_glink_hdr)) {
+ 		pr_err("Received length %d less than header size: %zu\n", len,
+ 			sizeof(struct pmic_glink_hdr));
+ 		return -EINVAL;

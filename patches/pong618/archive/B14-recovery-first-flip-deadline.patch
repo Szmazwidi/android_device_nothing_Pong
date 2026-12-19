@@ -1,0 +1,215 @@
+--- a/minui/graphics.h
++++ b/minui/graphics.h
+@@ -34,6 +34,14 @@
+   // be displayed, and returns a new drawing surface.
+   virtual GRSurface* Flip() = 0;
+ 
++  // Initialization can abandon a backend before publishing its draw buffer.
++  GRSurface* FlipForInit() {
++    initializing_flip_ = true;
++    auto* surface = Flip();
++    initializing_flip_ = false;
++    return surface;
++  }
++
+   // Blank (or unblank) the default screen.
+   virtual void Blank(bool) = 0;
+ 
+@@ -45,6 +53,9 @@
+ 
+   // Device cleanup when drawing is done.
+   virtual ~MinuiBackend() = default;
++
++ protected:
++  bool initializing_flip_ = false;
+ };
+ 
+ #endif  // _GRAPHICS_H_
+--- a/minui/graphics.cpp
++++ b/minui/graphics.cpp
+@@ -462,7 +462,7 @@
+     if (flush) {
+       // Both buffers must be presentable before publishing this backend to the UI.
+       for (int i = 0; draw && i < 2; ++i) {
+-        draw = minui_backend->Flip();
++        draw = minui_backend->FlipForInit();
+       }
+     }
+     if (draw) break;
+--- a/minui/graphics_drm.h
++++ b/minui/graphics_drm.h
+@@ -79,4 +79,5 @@
+ 
+   int drm_fd{ -1 };
+   DrmConnector active_display = DRM_MAIN;
++  bool initial_flip_pending_ = false;
+ };
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -25,6 +25,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
++#include <chrono>
+ #include <memory>
+ 
+ #include <android-base/macros.h>
+@@ -35,6 +36,19 @@
+ #include <xf86drmMode.h>
+ 
+ #include "minui/minui.h"
++
++// Recovery may restart before its normal log is copied. Use the existing recovery
++// kmsg permission so ramoops can retain these startup records across a reboot.
++static void LogStartupDrm(const std::string& message) {
++  const std::string line = "minui DRM startup: " + message + "\n";
++  fputs(line.c_str(), stderr);
++  android::base::unique_fd kmsg(open("/dev/kmsg", O_WRONLY | O_CLOEXEC | O_NONBLOCK));
++  if (kmsg != -1) {
++    const std::string record = "<5>" + line;
++    ssize_t ignored = write(kmsg, record.data(), record.size());
++    (void)ignored;
++  }
++}
+ 
+ GRSurfaceDrm::~GRSurfaceDrm() {
+   if (mmapped_buffer_) {
+@@ -357,11 +371,13 @@
+ 
+   if (drm_fd == -1 || res == nullptr) {
+     perror("Failed to find/open a drm device");
++    LogStartupDrm("no usable DRM device");
+     return nullptr;
+   }
+ 
+   if (!FindAndSetMonitor(drm_fd, res)) {
+     fprintf(stderr, "Failed to find main monitor_connector\n");
++    LogStartupDrm("no main connector");
+     drmModeFreeResources(res);
+     return nullptr;
+   }
+@@ -371,6 +387,7 @@
+       drm[i].monitor_crtc = find_crtc_for_connector(drm_fd, res, drm[i].monitor_connector);
+       if (!drm[i].monitor_crtc) {
+         fprintf(stderr, "Failed to find monitor_crtc, drm index=%d\n", i);
++        LogStartupDrm(android::base::StringPrintf("no CRTC for display=%d", i));
+         drmModeFreeResources(res);
+         return nullptr;
+       }
+@@ -384,6 +401,7 @@
+       drm[i].GRSurfaceDrms[1] = GRSurfaceDrm::Create(drm_fd, width, height);
+       if (!drm[i].GRSurfaceDrms[0] || !drm[i].GRSurfaceDrms[1]) {
+         fprintf(stderr, "Failed to create GRSurfaceDrm, drm index=%d\n", i);
++        LogStartupDrm(android::base::StringPrintf("framebuffer allocation failed display=%d", i));
+         drmModeFreeResources(res);
+         return nullptr;
+       }
+@@ -396,11 +414,18 @@
+ 
+   drmModeFreeResources(res);
+ 
+-  // We will likely encounter errors in the backend functions (i.e. Flip) if EnableCrtc fails.
++  const auto* connector = drm[DRM_MAIN].monitor_connector;
++  const auto* crtc = drm[DRM_MAIN].monitor_crtc;
++  LogStartupDrm(android::base::StringPrintf("modeset begin connector=%u crtc=%u mode=%ux%u",
++                                          connector->connector_id, crtc->crtc_id,
++                                          static_cast<unsigned>(crtc->mode.hdisplay),
++                                          static_cast<unsigned>(crtc->mode.vdisplay)));
+   if (!DrmEnableCrtc(drm_fd, drm[DRM_MAIN].monitor_crtc, drm[DRM_MAIN].GRSurfaceDrms[1],
+                      &drm[DRM_MAIN].monitor_connector->connector_id)) {
+-    return nullptr;
+-  }
++    LogStartupDrm("modeset failed");
++    return nullptr;
++  }
++  LogStartupDrm("modeset complete");
+ 
+   return drm[DRM_MAIN].GRSurfaceDrms[0].get();
+ }
+@@ -414,33 +439,57 @@
+ }
+ 
+ GRSurface* MinuiBackendDrm::Flip() {
+-  GRSurface* surface = NULL;
++  using namespace std::chrono;
++  const bool initializing = initializing_flip_;
++  constexpr auto kInitFlipTimeout = milliseconds(1500);
++  // One deadline must cover all retries and events unrelated to this flip.
++  const auto deadline = steady_clock::now() + kInitFlipTimeout;
+   DrmInterface* current_drm = &drm[active_display];
+-  bool ongoing_flip = true;
+-
+-  if (!current_drm->monitor_connector) {
++  bool runtime_flip_pending = false;
++  bool& ongoing_flip = initializing ? initial_flip_pending_ : runtime_flip_pending;
++
++  if (!current_drm->monitor_connector || ongoing_flip) {
+     fprintf(stderr, "Unsupported. active_display = %d\n", active_display);
+     return nullptr;
+   }
+ 
++  ongoing_flip = true;
++  if (initializing) {
++    LogStartupDrm(android::base::StringPrintf("page flip begin crtc=%u buffer=%d",
++                                             current_drm->monitor_crtc->crtc_id,
++                                             current_drm->current_buffer));
++  }
+   if (drmModePageFlip(drm_fd, current_drm->monitor_crtc->crtc_id,
+                       current_drm->GRSurfaceDrms[current_drm->current_buffer]->fb_id,
+                       DRM_MODE_PAGE_FLIP_EVENT, &ongoing_flip) != 0) {
++    ongoing_flip = false;
+     fprintf(stderr, "Failed to drmModePageFlip, active_display=%d", active_display);
++    if (initializing) LogStartupDrm("page flip queue failed");
+     return nullptr;
+   }
+ 
+   while (ongoing_flip) {
++    int timeout = -1;
++    if (initializing) {
++      auto remaining = ceil<milliseconds>(deadline - steady_clock::now());
++      if (remaining <= milliseconds::zero()) {
++        LogStartupDrm("page flip timed out");
++        return nullptr;
++      }
++      timeout = static_cast<int>(remaining.count());
++    }
+     struct pollfd fds = {
+       .fd = drm_fd,
+       .events = POLLIN
+     };
+ 
+-    int ready;
+-    do {
+-      ready = poll(&fds, 1, -1);
+-    } while (ready < 0 && errno == EINTR);
++    const int ready = poll(&fds, 1, timeout);
++    if (ready < 0 && errno == EINTR) continue;
+     if (ready == -1 || !(fds.revents & POLLIN)) {
++      if (initializing) {
++        LogStartupDrm(ready == 0 ? "page flip timed out" : "page flip poll failed");
++        return nullptr;
++      }
+       perror("Failed to poll() on drm fd");
+       break;
+     }
+@@ -451,14 +500,18 @@
+     };
+ 
+     if (drmHandleEvent(drm_fd, &evctx) != 0) {
++      if (initializing) {
++        LogStartupDrm("page flip event handling failed");
++        return nullptr;
++      }
+       perror("Failed to drmHandleEvent");
+       break;
+     }
+   }
+ 
++  if (initializing) LogStartupDrm("page flip complete");
+   current_drm->current_buffer = 1 - current_drm->current_buffer;
+-  surface = current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
+-  return surface;
++  return current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
+ }
+ 
+ MinuiBackendDrm::~MinuiBackendDrm() {

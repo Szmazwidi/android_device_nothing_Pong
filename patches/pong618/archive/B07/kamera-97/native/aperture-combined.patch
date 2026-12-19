@@ -1,0 +1,162 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index 5d3c6fa..eb92e0a 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -56,6 +56,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
+ import androidx.cardview.widget.CardView
+ import androidx.constraintlayout.widget.ConstraintLayout
+ import androidx.core.content.ContextCompat
++import androidx.core.util.toRange
+ import androidx.core.view.ViewCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -107,10 +108,12 @@ import org.lineageos.aperture.models.CameraMode
+ import org.lineageos.aperture.models.CameraState
+ import org.lineageos.aperture.models.Event
+ import org.lineageos.aperture.models.FlashMode
++import org.lineageos.aperture.models.FrameRate
+ import org.lineageos.aperture.models.GestureAction
+ import org.lineageos.aperture.models.GridMode
+ import org.lineageos.aperture.models.HardwareKey
+ import org.lineageos.aperture.models.MediaType
++import org.lineageos.aperture.models.NativeJpegFilter
+ import org.lineageos.aperture.models.Permission
+ import org.lineageos.aperture.models.PermissionState
+ import org.lineageos.aperture.models.PhotoOutputFormat
+@@ -1550,6 +1553,18 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                                 ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                             }
+                         )
++                        .apply {
++                            if (cameraConfiguration.enableHighResolution &&
++                                cameraConfiguration.photoAspectRatio == AspectRatio.RATIO_4_3 &&
++                                cameraConfiguration.photoOutputFormat == PhotoOutputFormat.JPEG &&
++                                cameraConfiguration.extensionMode == ExtensionMode.NONE &&
++                                cameraConfiguration.photoCaptureMode != ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
++                            ) {
++                                cameraConfiguration.camera.activeArraySize?.let {
++                                    setResolutionFilter(NativeJpegFilter(it))
++                                }
++                            }
++                        }
+                         .build()
+ 
+                 CameraController.IMAGE_CAPTURE
+@@ -1561,13 +1576,9 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     cameraConfiguration.videoQuality
+                 ] ?: error("Video quality not supported by the camera")
+ 
+-                require(
+-                    videoQualityInfo.supportedFrameRates.contains(
+-                        cameraConfiguration.videoFrameRate
+-                    )
+-                ) {
+-                    "Video frame rate not supported with the requested video quality"
+-                }
++                val recorderTarget = FrameRate.recorderTarget(
++                    cameraConfiguration.videoFrameRate, videoQualityInfo.supportedFrameRates
++                ).toRange()
+ 
+                 require(
+                     videoQualityInfo.supportedDynamicRanges.contains(
+@@ -1585,6 +1596,11 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 viewModel.cameraController.videoCaptureDynamicRange =
+                     cameraConfiguration.videoDynamicRange.dynamicRange
+ 
++                // The AE override below runs after binding, too late for recorder negotiation.
++                if (viewModel.cameraController.videoCaptureTargetFrameRate != recorderTarget) {
++                    viewModel.cameraController.videoCaptureTargetFrameRate = recorderTarget
++                }
++
+                 // Set video mirror mode
+                 viewModel.cameraController.videoCaptureMirrorMode =
+                     when (cameraConfiguration.videoMirrorMode) {
+diff --git a/app/src/main/java/org/lineageos/aperture/models/Camera.kt b/app/src/main/java/org/lineageos/aperture/models/Camera.kt
+index 0847e6f..aca4e19 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/Camera.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/Camera.kt
+@@ -8,6 +8,7 @@ package org.lineageos.aperture.models
+ import android.hardware.camera2.CameraCharacteristics
+ import android.hardware.camera2.CameraMetadata
+ import android.os.Build
++import android.util.Size
+ import androidx.annotation.OptIn
+ import androidx.camera.camera2.interop.Camera2CameraInfo
+ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+@@ -56,6 +57,11 @@ class Camera private constructor(
+      */
+     val cameraId: String = camera2CameraInfo.cameraId
+ 
++    // Normal pixel mode only. Maximum-resolution streams require a different session.
++    val activeArraySize = camera2CameraInfo.getCameraCharacteristic(
++        CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE
++    )?.let { Size(it.width(), it.height()) }
++
+     /**
+      * The [CameraFacing] of this camera.
+      */
+@@ -304,4 +310,4 @@ class Camera private constructor(
+             )
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+index 898aa9a..bf40c42 100644
+--- a/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
++++ b/app/src/main/java/org/lineageos/aperture/models/FrameRate.kt
+@@ -14,6 +14,19 @@ enum class FrameRate(val value: Int) {
+     val range = value..value
+ 
+     companion object {
++        /** Target for the regular CameraX recorder. 0..0 clears a previous target. */
++        fun recorderTarget(selected: FrameRate?, supported: Set<FrameRate>): IntRange {
++            require(selected == null || selected in supported) {
++                "Video frame rate not supported with the requested video quality"
++            }
++
++            return when (selected) {
++                FPS_24, FPS_30, FPS_60 -> selected.range
++                // High-speed capture needs a separate session. Keep the existing AE override.
++                FPS_120, null -> 0..0
++            }
++        }
++
+         fun fromValue(value: Int) = entries.firstOrNull { it.value == value }
+         fun fromRange(range: ClosedRange<Int>) = if (range.start == range.endInclusive) {
+             fromValue(range.endInclusive)
+diff --git a/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt b/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt
+new file mode 100644
+index 0000000..62aee47
+--- /dev/null
++++ b/app/src/main/java/org/lineageos/aperture/models/NativeJpegFilter.kt
+@@ -0,0 +1,28 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package org.lineageos.aperture.models
++
++import android.util.Size
++import androidx.camera.core.resolutionselector.ResolutionFilter
++import kotlin.math.abs
++
++/** Prefer a slightly padded 4:3 sensor size over a smaller exact match. */
++class NativeJpegFilter(private val active: Size) : ResolutionFilter {
++    override fun filter(supportedSizes: List<Size>, rotationDegrees: Int): List<Size> {
++        val first = supportedSizes.firstOrNull() ?: return supportedSizes
++        // Sizes are in sensor coordinates. Keep CameraX's order for every fallback.
++        if (active.width < first.width || active.height < first.height ||
++            supportedSizes.indexOf(active) <= 0
++        ) return supportedSizes
++
++        val error = abs(3L * active.width - 4L * active.height)
++        if (error > 3L * 16 || error * 200 > 4L * active.height) return supportedSizes
++
++        return supportedSizes.toMutableList().apply {
++            remove(active)
++            add(0, active)
++        }
++    }
++}

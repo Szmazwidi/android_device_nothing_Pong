@@ -1,0 +1,146 @@
+--- a/minui/graphics.h
++++ b/minui/graphics.h
+@@ -54,6 +54,9 @@
+   // Device cleanup when drawing is done.
+   virtual ~MinuiBackend() = default;
+ 
++  // Called on the graphics owner under the same lock as Flip().
++  virtual void PollPanelHealth() {}
++
+  protected:
+   bool initializing_flip_ = false;
+ };
+--- a/minui/graphics_drm.h
++++ b/minui/graphics_drm.h
+@@ -21,6 +21,7 @@
+ 
+ #include <memory>
+ 
++#include <android-base/unique_fd.h>
+ #include <xf86drmMode.h>
+ 
+ #include "graphics.h"
+@@ -61,6 +62,7 @@
+   void Blank(bool) override;
+   void Blank(bool blank, DrmConnector index) override;
+   bool HasMultipleConnectors() override;
++  __attribute__((visibility("hidden"))) void PollPanelHealth() override;
+ 
+  private:
+   bool DrmDisableCrtc(int drm_fd, drmModeCrtc* crtc);
+@@ -77,6 +79,7 @@
+     uint32_t selected_mode{ 0 };
+   } drm[DRM_MAX];
+ 
++  android::base::unique_fd panel_events_;
+   int drm_fd{ -1 };
+   DrmConnector active_display = DRM_MAIN;
+   bool initial_flip_pending_ = false;
+--- a/minui/graphics_drm.cpp
++++ b/minui/graphics_drm.cpp
+@@ -28,6 +28,7 @@
+ #include <chrono>
+ #include <memory>
+ #include <thread>
++#include <utility>
+ 
+ #include <android-base/macros.h>
+ #include <android-base/properties.h>
+@@ -86,7 +87,7 @@
+ 
+ bool StartupPanelDead(int fd, uint32_t connector) {
+   if (fd < 0) return false;
+-  // SDE queues one event per failure synchronously before SETCRTC returns.
++  // SDE can signal during SETCRTC or on a later periodic ESD check.
+   // The wire payload is one byte, without the trailing C++ struct padding.
+   PanelEvent event{};
+   constexpr size_t length = offsetof(PanelEvent, dead) + sizeof(event.dead);
+@@ -251,6 +252,7 @@
+   }
+ 
+   if (blank) {
++    if (index == DRM_MAIN) panel_events_.reset();
+     DrmDisableCrtc(drm_fd, drmInterface->monitor_crtc);
+   } else if (DrmEnableCrtc(drm_fd, drmInterface->monitor_crtc,
+                            drmInterface->GRSurfaceDrms[1 - drmInterface->current_buffer],
+@@ -498,6 +500,10 @@
+       return nullptr;
+     }
+     LogStartupDrm("panel restart modeset complete");
++  } else if (!HasMultipleConnectors()) {
++    // A successful initial modeset does not cover the first periodic ESD
++    // check. Keep the existing private subscription through idle menus.
++    panel_events_ = std::move(panel_events);
+   }
+   LogStartupDrm("modeset complete");
+ 
+@@ -588,7 +594,34 @@
+   return current_drm->GRSurfaceDrms[current_drm->current_buffer].get();
+ }
+ 
++void MinuiBackendDrm::PollPanelHealth() {
++  if (panel_events_ == -1 || active_display != DRM_MAIN || initial_flip_pending_) return;
++  pollfd event{ panel_events_.get(), POLLIN, 0 };
++  const int ready = poll(&event, 1, 0);
++  if (ready == 0 || (ready < 0 && errno == EINTR)) return;
++  if (ready < 0 || !(event.revents & POLLIN)) {
++    panel_events_.reset();
++    return;
++  }
++  auto& main = drm[DRM_MAIN];
++  auto* id = &main.monitor_connector->connector_id;
++  if (!StartupPanelDead(panel_events_.get(), *id)) return;
++
++  // Consume the same one-restart budget as the synchronous startup path.
++  // Never scan out the buffer in which the caller is still drawing.
++  auto events = std::move(panel_events_);
++  LogStartupDrm("late PANEL_DEAD, cycling main CRTC once");
++  if (!DrmDisableCrtc(drm_fd, main.monitor_crtc) ||
++      !DrmEnableCrtc(drm_fd, main.monitor_crtc, main.GRSurfaceDrms[1 - main.current_buffer], id) ||
++      StartupPanelDead(events.get(), *id)) {
++    LogStartupDrm("late panel restart failed");
++    return;
++  }
++  LogStartupDrm("late panel restart modeset complete");
++}
++
+ MinuiBackendDrm::~MinuiBackendDrm() {
++  panel_events_.reset();
+   for (int i = 0; i < DRM_MAX; i++) {
+     if (drm[i].monitor_connector) {
+       DrmDisableCrtc(drm_fd, drm[i].monitor_crtc);
+--- a/minui/include/minui/minui.h
++++ b/minui/include/minui/minui.h
+@@ -133,6 +133,7 @@
+ GRRotation gr_touch_rotation();
+ 
+ void gr_flip();
++__attribute__((visibility("hidden"))) void gr_poll_panel_health();
+ void gr_fb_blank(bool blank);
+ void gr_fb_blank(bool blank, int index);
+ bool gr_has_multiple_connectors();
+--- a/minui/graphics.cpp
++++ b/minui/graphics.cpp
+@@ -408,6 +408,10 @@
+   *dest = font;
+ 
+   return 0;
++}
++
++void gr_poll_panel_health() {
++  if (gr_backend) gr_backend->PollPanelHealth();
+ }
+ 
+ void gr_flip() {
+--- a/recovery_ui/screen_ui.cpp
++++ b/recovery_ui/screen_ui.cpp
+@@ -1051,6 +1051,9 @@
+     {
+       std::lock_guard<std::mutex> lg(updateMutex);
+ 
++      // Service delayed panel events even when a static menu needs no flips.
++      gr_poll_panel_health();
++
+       // update the installation animation, if active
+       // skip this if we have a text overlay (too expensive to update)
+       if ((current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING) && !show_text) {

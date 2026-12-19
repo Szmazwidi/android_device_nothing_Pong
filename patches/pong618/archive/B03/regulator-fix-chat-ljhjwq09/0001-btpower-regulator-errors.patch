@@ -1,0 +1,75 @@
+--- a/pwr/btpower.c
++++ b/pwr/btpower.c
+@@ -582,7 +582,8 @@
+ 	pr_debug("%s: vreg_en for : %s\n", __func__, vreg->name);
+ 
+ 	if (!vreg->is_enabled) {
+-		if (vreg_configure(vreg, false) < 0) {
++		rc = vreg_configure(vreg, false);
++		if (rc < 0) {
+ 			return rc;
+ 		}
+ 		rc = regulator_enable(vreg->reg);
+@@ -1033,32 +1034,36 @@
+ 	return rc;
+ }
+ 
+-static int handle_pwr_disable_req(int core, int reg_num, int retenion_state, int fmd_state)
+-{
+-	struct vreg_data *vregs;
+-	int rc;
+-
+-	for (int i = 0; i < reg_num; i++) {
+-		if (core == BT_CORE)
+-			vregs = &pwr_data->bt_vregs[i];
+-		else if (core == UWB_CORE)
+-			vregs = &pwr_data->uwb_vregs[i];
+-		else if (core == PLATFORM_CORE)
+-			vregs = &pwr_data->platform_vregs[i];
+-
+-		if (fmd_state && vregs->fmd_mode_set) {
+-			if (retenion_state != RETENTION_IDLE) {
+-				vreg_disable_retention(vregs);
+-				pr_err("%s: Brought %s reg out-of retention for FMD\n",
+-					__func__, vregs->name);
+-			}
+-			pr_err("%s: Keeping %s reg on power-on state for FMD\n",
+-				__func__, vregs->name);
+-		} else {
+-			rc = vreg_disable(vregs);
+-		}
+-	}
+-	return rc;
++static int handle_pwr_disable_req(int core, int reg_num,
++                                 int retenion_state, int fmd_state)
++{
++    struct vreg_data *vregs;
++    int rc = 0, err;
++
++    for (int i = 0; i < reg_num; i++) {
++        if (core == BT_CORE)
++            vregs = &pwr_data->bt_vregs[i];
++        else if (core == UWB_CORE)
++            vregs = &pwr_data->uwb_vregs[i];
++        else if (core == PLATFORM_CORE)
++            vregs = &pwr_data->platform_vregs[i];
++        else
++            return -EINVAL;
++
++        if (fmd_state && vregs->fmd_mode_set) {
++            if (retenion_state != RETENTION_IDLE) {
++                err = vreg_disable_retention(vregs);
++                if (err < 0 && !rc)
++                    rc = err;
++            }
++        } else {
++            err = vreg_disable(vregs);
++            if (err < 0 && !rc)
++                rc = err;
++        }
++    }
++
++    return rc;
+ }
+ 
+ static int bt_regulators_pwr(int pwr_state)

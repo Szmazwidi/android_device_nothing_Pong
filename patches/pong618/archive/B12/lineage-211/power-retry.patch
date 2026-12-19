@@ -1,0 +1,165 @@
+--- /dev/null
++++ b/hardware/lineage/interfaces/power-libperfmgr/aidl/UclampRetry.h
+@@ -0,0 +1,87 @@
++/*
++ * Copyright 2026 Szmazwidi and Codex
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <array>
++#include <cerrno>
++#include <chrono>
++#include <cstdint>
++#include <optional>
++
++#include "UClampVoter.h"
++
++namespace aidl::google::hardware::power::impl::pixel {
++
++// Serialized by PowerSessionManager::mSessionTaskMapMutex. This is a fixed
++// size negative cache. Collisions cause a real call. Never cache success.
++class UclampRetry {
++  public:
++    using Clock = std::chrono::steady_clock;
++
++    template <class Apply>
++    std::optional<int> apply(int64_t session, int tid, UclampRange range,
++                             Clock::time_point now, Apply submit) {
++        // Once this manager can set a clamp, every request (including
++        // repeated resets after a failure) must reach the scheduler.
++        if (mEverApplied) return submit(tid, range);
++        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
++        const bool same = slot.denials && slot.tid == tid && slot.session == session &&
++                          slot.min == range.uclampMin && slot.max == range.uclampMax &&
++                          now >= slot.first && now - slot.first < std::chrono::milliseconds(100);
++        if (same && slot.denials >= 2) {
++            ++mCoalesced;
++            return std::nullopt;
++        }
++        const int error = submit(tid, range);
++        if (error == 0) mEverApplied = true;
++        // A changed vote, including a return to the default, is always sent.
++        // Observe ESRCH directly on the next real call and retire it as usual.
++        if (error == EPERM && tid > 0 && range.uclampMin >= kUclampMin &&
++            range.uclampMin <= kUclampMax && range.uclampMax == kUclampMax) {
++            if (same) {
++                ++slot.denials;
++            } else {
++                slot = {session, tid, range.uclampMin, range.uclampMax, 1, now};
++            }
++        } else {
++            slot.denials = 0;
++        }
++        return error;
++    }
++
++    void invalidate(int tid) {
++        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
++        if (slot.tid == tid) slot.denials = 0;
++    }
++
++    uint64_t coalesced() const { return mCoalesced; }
++
++  private:
++    struct Entry {
++        int64_t session;
++        int tid;
++        int min;
++        int max;
++        unsigned denials;
++        Clock::time_point first;
++    };
++    std::array<Entry, 64> mSlots{};
++    uint64_t mCoalesced = 0;
++    bool mEverApplied = false;
++};
++
++}  // namespace aidl::google::hardware::power::impl::pixel
+--- a/hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.h
++++ b/hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.h
+@@ -29,6 +29,7 @@
+ #include "SessionMetrics.h"
+ #include "SessionTaskMap.h"
+ #include "TaskRampupMultNode.h"
++#include "UclampRetry.h"
+ 
+ namespace aidl {
+ namespace google {
+@@ -106,6 +107,7 @@
+     // Rewrite specific
+     mutable std::mutex mSessionTaskMapMutex;
+     SessionTaskMap mSessionTaskMap;
++    UclampRetry mUclampRetry;
+     std::shared_ptr<PriorityQueueWorkerPool> mPriorityQueueWorkerPool;
+ 
+     // Session timeout
+--- a/hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.cpp
++++ b/hardware/lineage/interfaces/power-libperfmgr/aidl/PowerSessionManager.cpp
+@@ -65,8 +65,7 @@
+     __u32 sched_util_max;
+ };
+ 
+-// Preserve every scheduler request and errno. Avoid displacing unrelated logs
+-// when a policy refusal repeats for several threads on every frame.
++// Count actual scheduler denials and preserve errno. Keep retry counts separate.
+ // Process-wide counters are also read by dumpsys and the mock manager.
+ static std::atomic<uint64_t> gUclampDenied{0};
+ static std::atomic<uint64_t> gUclampWarnings{0};
+@@ -305,7 +304,8 @@
+             });
+     dump_buf << "========== End PowerSessionManager ADPF list ==========\n";
+     dump_buf << "sched_setattr EPERM total=" << gUclampDenied.load(std::memory_order_relaxed)
+-             << " warning_calls=" << gUclampWarnings.load(std::memory_order_relaxed) << "\n";
++             << " warning_calls=" << gUclampWarnings.load(std::memory_order_relaxed)
++             << " coalesced_eperm_retries=" << mUclampRetry.coalesced() << "\n";
+ 
+     dump_buf << "========== Begin power session metrics list ==========\n";
+     dump_buf << "--- Ongoing sessions' metrics ---\n";
+@@ -339,6 +339,7 @@
+             ALOGW("Sess(%" PRId64 "), cannot pause, already inActive", sessionId);
+             return;
+         }
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = false;
+         if (sessValPtr->rampupBoostActive) {
+             sessValPtr->rampupBoostActive = false;
+@@ -377,6 +378,7 @@
+             ALOGW("Sess(%" PRId64 "), cannot resume, already active", sessionId);
+             return;
+         }
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = true;
+         if (sessValPtr->sessFrameMetrics) {
+             sessValPtr->sessFrameMetrics.value().resetMetric(
+@@ -570,7 +572,8 @@
+                 mSessionTaskMap.getTaskVoteRange(*tidIter, timePoint, uclampRange,
+                                                  config->mUclampMaxEfficientBase,
+                                                  config->mUclampMaxEfficientOffset);
+-                int stat = set_uclamp(*tidIter, uclampRange);
++                const auto stat = mUclampRetry.apply(sessionId, *tidIter, uclampRange,
++                                                     std::chrono::steady_clock::now(), set_uclamp);
+                 if (stat == ESRCH) {
+                     ALOGV("Removing dead thread %d from hint session %s.", *tidIter,
+                           sessValPtr->idString.c_str());
+@@ -629,6 +632,8 @@
+         if (nullptr == sessValPtr) {
+             return;
+         }
++        // Re-evaluate the task on thread replacement and close.
++        for (auto tid : mSessionTaskMap.getTaskIds(sessionId)) mUclampRetry.invalidate(tid);
+         sessValPtr->isActive = isActive;
+     }
+ 

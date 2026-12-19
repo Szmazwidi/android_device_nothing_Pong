@@ -1,0 +1,55 @@
+Subject: [PATCH] PM: suspend: Avoid reporting stale device names on abort
+
+The late suspend path can stop on pm_wakeup_pending() before it
+invokes a driver. The most recent entry in failed_devs can then
+belong to an older suspend attempt. Android's wakeup reason log
+keeps the first reason and the PM core already reports the device
+when a late or noirq callback returns an error.
+
+Use the current phase and errno for the fallback in suspend_enter().
+This keeps the specific callback message when available and avoids
+reading historical device names for an unrelated wake event.
+
+---
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -416,19 +416,21 @@
+  */
+ static int suspend_enter(suspend_state_t state, bool *wakeup)
+ {
+-	int error, last_dev;
++	int error;
+ 
+ 	error = platform_suspend_prepare(state);
+ 	if (error)
+ 		goto Platform_finish;
+ 
++	/*
++	 * Failed callbacks already log the device. An early wake can
++	 * abort the phase before a callback runs, leaving failed_devs
++	 * pointing at an older attempt. Only report the current error.
++	 */
+ 	error = dpm_suspend_late(PMSG_SUSPEND);
+ 	if (error) {
+-		last_dev = suspend_stats.last_failed_dev + REC_FAILED_NUM - 1;
+-		last_dev %= REC_FAILED_NUM;
+ 		pr_err("late suspend of devices failed\n");
+-		log_suspend_abort_reason("late suspend of %s device failed",
+-					 suspend_stats.failed_devs[last_dev]);
++		log_suspend_abort_reason("late suspend failed: error %d", error);
+ 		goto Platform_finish;
+ 	}
+ 	error = platform_suspend_prepare_late(state);
+@@ -437,11 +439,8 @@
+ 
+ 	error = dpm_suspend_noirq(PMSG_SUSPEND);
+ 	if (error) {
+-		last_dev = suspend_stats.last_failed_dev + REC_FAILED_NUM - 1;
+-		last_dev %= REC_FAILED_NUM;
+ 		pr_err("noirq suspend of devices failed\n");
+-		log_suspend_abort_reason("noirq suspend of %s device failed",
+-					 suspend_stats.failed_devs[last_dev]);
++		log_suspend_abort_reason("noirq suspend failed: error %d", error);
+ 		goto Platform_early_resume;
+ 	}
+ 	error = platform_suspend_prepare_noirq(state);

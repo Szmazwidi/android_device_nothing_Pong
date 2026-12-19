@@ -1,0 +1,93 @@
+--- a/audio/audio_policy_configuration_default.xml
++++ b/audio/audio_policy_configuration_default.xml
+@@ -271,6 +271,19 @@
+           <mixPorts>
+             <!-- Hearing AIDs Audio Ports -->
+             <mixPort name="a2dp output" role="source"/>
++            <mixPort name="le audio output" role="source" />
++            <mixPort name="le audio broadcast output" role="source" />
++            <mixPort name="le audio input" role="sink">
++                <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
++                         samplingRates="8000 16000 24000 32000 44100 48000"
++                         channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++                <profile name="" format="AUDIO_FORMAT_PCM_24_BIT_PACKED"
++                         samplingRates="8000 16000 24000 32000 44100 48000"
++                         channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++                <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
++                         samplingRates="8000 16000 24000 32000 44100 48000"
++                         channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++            </mixPort>
+           </mixPorts>
+           <devicePorts>
+             <!-- Hearing AIDs Audio Ports -->
+@@ -283,11 +296,23 @@
+             <devicePort tagName="LHDC BT A2DP Speaker" type="AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_SPEAKER" role="sink" encodedFormats="AUDIO_FORMAT_LHDC">
+               <profile name="" format="AUDIO_FORMAT_PCM_16_BIT" samplingRates="44100 48000 88200 96000" channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+             </devicePort>
++            <devicePort tagName="BLE Headset Out" type="AUDIO_DEVICE_OUT_BLE_HEADSET" role="sink"/>
++            <devicePort tagName="BLE Speaker Out" type="AUDIO_DEVICE_OUT_BLE_SPEAKER" role="sink"/>
++            <devicePort tagName="BLE Headset In" type="AUDIO_DEVICE_IN_BLE_HEADSET" role="source"/>
++            <devicePort tagName="BLE Broadcast Out" type="AUDIO_DEVICE_OUT_BLE_BROADCAST" role="sink"/>
+           </devicePorts>
+           <routes>
+             <route type="mix" sink="LHDC BT A2DP Headphones" sources="a2dp output"/>
+             <route type="mix" sink="LHDC BT A2DP Out" sources="a2dp output"/>
+             <route type="mix" sink="LHDC BT A2DP Speaker" sources="a2dp output"/>
++            <route type="mix" sink="BLE Headset Out"
++                   sources="le audio output"/>
++            <route type="mix" sink="le audio input"
++                   sources="BLE Headset In"/>
++            <route type="mix" sink="BLE Speaker Out"
++                   sources="le audio output"/>
++            <route type="mix" sink="BLE Broadcast Out"
++                   sources="le audio broadcast output"/>
+           </routes>
+         </module>
+     </modules>
+--- a/audio/bluetooth_hearing_aid_audio_policy_configuration.xml
++++ b/audio/bluetooth_hearing_aid_audio_policy_configuration.xml
+@@ -27,6 +27,19 @@
+                      channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+         </mixPort>
+         <mixPort name="a2dp output" role="source"/>
++        <mixPort name="le audio output" role="source" />
++        <mixPort name="le audio broadcast output" role="source" />
++        <mixPort name="le audio input" role="sink">
++            <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
++                     samplingRates="8000 16000 24000 32000 44100 48000"
++                     channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++            <profile name="" format="AUDIO_FORMAT_PCM_24_BIT_PACKED"
++                     samplingRates="8000 16000 24000 32000 44100 48000"
++                     channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++            <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
++                     samplingRates="8000 16000 24000 32000 44100 48000"
++                     channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
++        </mixPort>
+     </mixPorts>
+     <devicePorts>
+         <!-- Hearing AIDs Audio Ports -->
+@@ -40,6 +53,10 @@
+         <devicePort tagName="LHDC BT A2DP Speaker" type="AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_SPEAKER" role="sink" encodedFormats="AUDIO_FORMAT_LHDC">
+           <profile name="" format="AUDIO_FORMAT_PCM_16_BIT" samplingRates="44100 48000 88200 96000" channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+         </devicePort>
++        <devicePort tagName="BLE Headset Out" type="AUDIO_DEVICE_OUT_BLE_HEADSET" role="sink"/>
++        <devicePort tagName="BLE Speaker Out" type="AUDIO_DEVICE_OUT_BLE_SPEAKER" role="sink"/>
++        <devicePort tagName="BLE Headset In" type="AUDIO_DEVICE_IN_BLE_HEADSET" role="source"/>
++        <devicePort tagName="BLE Broadcast Out" type="AUDIO_DEVICE_OUT_BLE_BROADCAST" role="sink"/>
+     </devicePorts>
+     <routes>
+         <route type="mix" sink="BT Hearing Aid Out"
+@@ -47,5 +64,13 @@
+         <route type="mix" sink="LHDC BT A2DP Headphones" sources="a2dp output"/>
+         <route type="mix" sink="LHDC BT A2DP Out" sources="a2dp output"/>
+         <route type="mix" sink="LHDC BT A2DP Speaker" sources="a2dp output"/>
++        <route type="mix" sink="BLE Headset Out"
++               sources="le audio output"/>
++        <route type="mix" sink="le audio input"
++               sources="BLE Headset In"/>
++        <route type="mix" sink="BLE Speaker Out"
++               sources="le audio output"/>
++        <route type="mix" sink="BLE Broadcast Out"
++               sources="le audio broadcast output"/>
+     </routes>
+ </module>

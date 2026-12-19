@@ -1,0 +1,101 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -396,6 +396,9 @@
+             viewModel.initialCameraMode = CameraMode.QR
+         },
+     )
++    private val pendingPhotoKeys = mutableMapOf<Int, Long>()
++    private var assistantCapturePending = false
++    private var assistantTimerSeconds: Int? = null
+     private val assistantIntent
+         get() = AssistantIntent.fromIntent(intent)
+     private val launchedViaVoiceIntent
+@@ -440,7 +443,10 @@
+             intentActions[it]?.invoke()
+         }
+ 
+-        // Handle assistant intent
++        // The launch request is one-shot. Rebinding the preview is not a new request.
++        val openOnly = assistantIntent?.cameraOpenOnly
++        assistantCapturePending = savedInstanceState == null &&
++            (openOnly == false || (openOnly == null && launchedViaVoiceIntent))
+         assistantIntent?.useFrontCamera?.let {
+             viewModel.initialCameraFacing = if (it) {
+                 CameraFacing.FRONT
+@@ -520,11 +526,16 @@
+                     // Hide preview blur
+                     previewBlurView.isVisible = false
+ 
+-                    // Issue capture if requested via assistant
+-                    if ((launchedViaVoiceIntent || assistantIntent?.cameraOpenOnly != null)
+-                        && assistantIntent?.cameraOpenOnly != true
+-                    ) {
+-                        shutterButton.performClick()
++                    if (assistantCapturePending) {
++                        assistantCapturePending = false
++                        if (viewModel.cameraState.value == CameraState.IDLE) {
++                            assistantTimerSeconds = assistantIntent?.timerDurationSeconds
++                            try {
++                                shutterButton.performClick()
++                            } finally {
++                                assistantTimerSeconds = null
++                            }
++                        }
+                     }
+                 }
+ 
+@@ -786,6 +797,8 @@
+     }
+ 
+     override fun onPause() {
++        pendingPhotoKeys.clear()
++        assistantCapturePending = false
+         // The countdown uses a Handler and can otherwise fire after we leave the camera.
+         if (countDownView.cancelCountDown() &&
+             viewModel.cameraState.compareAndSet(CameraState.COUNTDOWN, CameraState.IDLE) &&
+@@ -2160,7 +2173,7 @@
+     private fun startTimerAndRun(runnable: () -> Unit) {
+         // Allow forcing timer if requested by the assistant
+         val timerModeSeconds =
+-            assistantIntent?.timerDurationSeconds ?: viewModel.timerMode.value.seconds
++            assistantTimerSeconds ?: viewModel.timerMode.value.seconds
+ 
+         if (timerModeSeconds <= 0 || !viewModel.canRestartCamera()) {
+             runnable()
+@@ -2239,11 +2252,17 @@
+ 
+         when (gestureAction) {
+             GestureAction.SHUTTER -> {
+-                if (viewModel.cameraMode.value == CameraMode.VIDEO
+-                    && viewModel.isShutterButtonEnabled.value
+-                    && event?.repeatCount == 0
+-                ) {
+-                    shutterButton.performClick()
++                // One edge per press. Releasing a video key must not cancel the
++                // shutter delay, end the new clip or restart after Finalize.
++                if (event != null && event.repeatCount == 0) {
++                    pendingPhotoKeys.remove(keyCode)
++                    if (viewModel.isShutterButtonEnabled.value && !event.isCanceled) {
++                        when (viewModel.cameraMode.value) {
++                            CameraMode.VIDEO -> shutterButton.performClick()
++                            CameraMode.PHOTO -> pendingPhotoKeys[keyCode] = event.downTime
++                            CameraMode.QR -> Unit
++                        }
++                    }
+                 }
+                 true
+             }
+@@ -2307,8 +2326,10 @@
+ 
+         when (gestureAction) {
+             GestureAction.SHUTTER -> {
+-                if (viewModel.cameraMode.value != CameraMode.QR
+-                    && viewModel.isShutterButtonEnabled.value
++                val pressed = pendingPhotoKeys.remove(keyCode)
++                if (event != null && !event.isCanceled && pressed == event.downTime &&
++                    viewModel.cameraMode.value == CameraMode.PHOTO &&
++                    viewModel.isShutterButtonEnabled.value
+                 ) {
+                     shutterButton.performClick()
+                 }

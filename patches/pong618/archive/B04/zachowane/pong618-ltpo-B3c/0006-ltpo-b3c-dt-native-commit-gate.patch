@@ -1,0 +1,246 @@
+--- a/dsi/dsi_display.c
++++ b/dsi/dsi_display.c
+@@ -1226,7 +1226,8 @@
+ 		goto unlock_display;
+ 	}
+ 	dsi_panel_acquire_panel_lock(panel);
+-	if (!panel->panel_initialized || !display->enabled ||
++	if (msm_sfm_commit_inflight() ||
++	    !panel->panel_initialized || !READ_ONCE(display->enabled) ||
+ 	    panel->power_mode != SDE_MODE_DPMS_ON || !panel->cur_mode ||
+ 	    atomic_read(&panel->esd_recovery_pending)) {
+ 		rc = -EBUSY;
+@@ -3766,16 +3767,30 @@
+ 	return nt_sfm_pack_cmds(&cmd, &length, 1, wire, capacity);
+ }
+ 
++/* Verified Pong DTBO: nominal 120 Hz timing switch writes 2F=00, 5A=00.
++ * Both commands must be available and match the pinned panel protocol.
++ * No undocumented read of 5A: successful TX is not physical TE evidence.
++ */
+ static int dsi_sfm_native_cmd_locked(struct dsi_panel *panel,
+-		u8 wire[9], struct dsi_cmd_desc *cmd)
+-{
++		u8 wire[18], struct dsi_cmd_desc cmds[2])
++{
++	static const u8 expected[] = {
++		0x39, 1, 0, 1, 0, 0, 2, 0x2f, 0,
++		0x39, 1, 0, 1, 0, 0, 2, 0x5a, 0,
++	};
+ 	int rc = dsi_sfm_pack_one(panel, DSI_CMD_DISABLE_SKIP_FRAME_MODE,
+ 			COMMAND_LENGTH_1_BYTE_SEND, wire, 9);
+ 
+ 	if (rc != 9)
+ 		return rc < 0 ? rc : -EINVAL;
+-	rc = dsi_sfm_decode_packets(wire, 9, cmd, 1);
+-	return rc == 1 ? 0 : (rc < 0 ? rc : -EINVAL);
++	rc = dsi_sfm_pack_one(panel, DSI_CMD_TE_NOTFOLLOW_SOURCE,
++			COMMAND_LENGTH_1_BYTE_SEND, wire + 9, 9);
++	if (rc != 9)
++		return rc < 0 ? rc : -EINVAL;
++	if (memcmp(wire, expected, sizeof(expected)))
++		return -EINVAL;
++	rc = dsi_sfm_decode_packets(wire, sizeof(expected), cmds, 2);
++	return rc == 2 ? 0 : (rc < 0 ? rc : -EINVAL);
+ }
+ 
+ /* The trial recognises only the two states it owns, not every SFM index. */
+@@ -3789,6 +3804,8 @@
+ 	rc = dsi_sfm_host_ready_locked(display);
+ 	if (rc)
+ 		return rc;
++	if (panel->cur_mode->timing.refresh_rate != 120)
++		return -EBUSY;
+ 	rc = dsi_sfm_pack_one(panel, DSI_CMD_GET_REG2F,
+ 			COMMAND_LENGTH_GET_VALUE, wire, 9);
+ 	if (rc != 9)
+@@ -3806,7 +3823,7 @@
+ 	rc = dsi_display_cmd_rx_locked(display, &cmds[0], true);
+ 	if (rc != 1)
+ 		return rc < 0 ? rc : -EIO;
+-	if (reg2f == 0x00 || reg2f == 0x01)
++	if (reg2f == 0x00)
+ 		return atomic_read(&panel->esd_recovery_pending) ? -EBUSY : 16;
+ 	if (reg2f != 0x30)
+ 		return -EIO;
+@@ -3838,8 +3855,8 @@
+ static int dsi_sfm_restore_locked(struct dsi_display *display)
+ {
+ 	struct dsi_panel *panel = display->panel;
+-	struct dsi_cmd_desc cmd = {};
+-	u8 wire[9];
++	struct dsi_cmd_desc cmds[2] = {};
++	u8 wire[18];
+ 	int rc;
+ 
+ 	if (!panel->sfm_trial_dirty) {
+@@ -3854,10 +3871,10 @@
+ 		rc = -EBUSY;
+ 		goto failed;
+ 	}
+-	rc = dsi_sfm_native_cmd_locked(panel, wire, &cmd);
++	rc = dsi_sfm_native_cmd_locked(panel, wire, cmds);
+ 	if (rc)
+ 		goto failed;
+-	rc = dsi_sfm_send_locked(display, &cmd, 1);
++	rc = dsi_sfm_send_locked(display, cmds, ARRAY_SIZE(cmds));
+ 	if (rc)
+ 		goto failed;
+ 	rc = dsi_sfm_trial_read_locked(display);
+@@ -3943,15 +3960,25 @@
+ int dsi_display_sfm_transfer(struct dsi_display *display,
+ 		const u8 *data, size_t length, int index)
+ {
+-	struct dsi_cmd_desc cmds[3] = {}, restore = {};
++	static const u8 trial_wire[] = {
++		0x39, 1, 0, 1, 0, 0, 2, 0x5a, 0,
++		0x39, 1, 0, 1, 0, 0, 3, 0x6d, 6, 0,
++		0x39, 1, 0, 1, 0, 0, 2, 0x2f, 0x30,
++	};
++	static const u8 native_wire[] = {0x39, 1, 0, 1, 0, 0, 2, 0x2f, 0};
++	struct dsi_cmd_desc cmds[3] = {}, restore[2] = {};
+ 	struct dsi_panel *panel;
+-	u8 restore_wire[9];
++	u8 restore_wire[18];
+ 	int n, rc, restore_rc;
+ 
+ 	if (!display)
+ 		return -ENODEV;
+ 	if (index != 8 && index != 16)
+ 		return -EOPNOTSUPP;
++	if (!data || (index == 8 ?
++	    (length != sizeof(trial_wire) || memcmp(data, trial_wire, length)) :
++	    (length != sizeof(native_wire) || memcmp(data, native_wire, length))))
++		return -EINVAL;
+ 	n = dsi_sfm_decode_packets(data, length, cmds, ARRAY_SIZE(cmds));
+ 	if (n < 0)
+ 		return n;
+@@ -3968,6 +3995,13 @@
+ 	rc = dsi_sfm_host_ready_locked(display);
+ 	if (rc)
+ 		goto unlock_panel;
++	/* Commit registration precedes state swap on the active MSM path.
++	 * prepare_commit takes display_lock as a barrier before hardware work.
++	 */
++	if (msm_sfm_commit_inflight()) {
++		rc = -EBUSY;
++		goto unlock_panel;
++	}
+ 	if (index == 16) {
+ 		rc = dsi_sfm_restore_locked(display);
+ 		goto unlock_panel;
+@@ -3984,7 +4018,7 @@
+ 		goto unlock_panel;
+ 	}
+ 	/* Validate the escape command and readback before the first write. */
+-	rc = dsi_sfm_native_cmd_locked(panel, restore_wire, &restore);
++	rc = dsi_sfm_native_cmd_locked(panel, restore_wire, restore);
+ 	if (rc)
+ 		goto unlock_panel;
+ 	rc = dsi_sfm_trial_read_locked(display);
+@@ -3996,11 +4030,11 @@
+ 	rc = dsi_sfm_send_locked(display, cmds, n);
+ 	if (!rc) {
+ 		rc = dsi_sfm_trial_read_locked(display);
+-		if (rc == 8) {
++		if (rc == 8 && !msm_sfm_commit_inflight()) {
+ 			rc = 0;
+ 			goto unlock_panel;
+ 		}
+-		rc = rc < 0 ? rc : -EIO;
++		rc = rc < 0 ? rc : (rc == 8 ? -EBUSY : -EIO);
+ 	}
+ 	/* Preserve the original failure even if immediate restoration succeeds. */
+ 	panel->sfm_trial_ready = false;
+--- a/msm_atomic.c
++++ b/msm_atomic.c
+@@ -31,6 +31,26 @@
+ 
+ #define MULTIPLE_CONN_DETECTED(x) (x > 1)
+ 
++/* Conservative module-wide gate: a queued commit also blocks Pong SFM.
++ * No additional lock in the DRM modeset/commit paths.
++ */
++static atomic_t msm_sfm_commits = ATOMIC_INIT(0);
++
++bool msm_sfm_commit_inflight(void)
++{
++	return atomic_read(&msm_sfm_commits) != 0;
++}
++
++static void msm_sfm_commit_begin(void)
++{
++	atomic_inc(&msm_sfm_commits);
++}
++
++static void msm_sfm_commit_end(void)
++{
++	atomic_dec(&msm_sfm_commits);
++}
++
+ struct msm_commit {
+ 	struct drm_device *dev;
+ 	struct drm_atomic_state *state;
+@@ -162,6 +182,7 @@
+ 	priv->pending_planes &= ~plane_mask;
+ 	wake_up_all_locked(&priv->pending_crtcs_event);
+ 	spin_unlock(&priv->pending_crtcs_event.lock);
++	msm_sfm_commit_end();
+ 
+ 	if (c->nonblock)
+ 		kfree(c);
+@@ -891,6 +912,8 @@
+ 	if (ret)
+ 		goto err_free;
+ 
++	/* No fallible exits after this point; complete_commit owns the put. */
++	msm_sfm_commit_begin();
+ 	WARN_ON(drm_atomic_helper_swap_state(state, false) < 0);
+ 
+ 	/*
+@@ -967,6 +990,11 @@
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 	struct msm_kms *kms = priv->kms;
+ 
++	/* The generic helper tail has already swapped SW state; protect all
++	 * of its hardware phase. The custom msm_atomic_commit path above
++	 * registers earlier, before its own swap.
++	 */
++	msm_sfm_commit_begin();
+ 	kms->funcs->prepare_commit(kms, state);
+ 
+ 	drm_atomic_helper_commit_modeset_disables(dev, state);
+@@ -990,4 +1018,5 @@
+ 	drm_atomic_helper_commit_hw_done(state);
+ 
+ 	drm_atomic_helper_cleanup_planes(dev, state);
+-}
++	msm_sfm_commit_end();
++}
+--- a/msm_drv.h
++++ b/msm_drv.h
+@@ -1133,6 +1133,7 @@
+ 
+ int msm_atomic_prepare_fb(struct drm_plane *plane,
+ 			  struct drm_plane_state *new_state);
++bool msm_sfm_commit_inflight(void);
+ void msm_atomic_commit_tail(struct drm_atomic_state *state);
+ int msm_atomic_commit(struct drm_device *dev,
+ 	struct drm_atomic_state *state, bool nonblock);
+--- a/sde/sde_kms.c
++++ b/sde/sde_kms.c
+@@ -1290,6 +1290,14 @@
+ 		SDE_EVT32(rc, SDE_EVTLOG_ERROR);
+ 		goto end;
+ 	}
++
++	/* Rendezvous with any SFM TX that entered before commit registration.
++	 * Stable DSI handles are owned by KMS for the commit lifetime.
++	 * Existing helper takes display_lock -> panel_lock and restores
++	 * only a dirty trial; never waits for the commit counter.
++	 */
++	for (i = 0; i < sde_kms->dsi_display_count; i++)
++		dsi_display_sfm_before_commit(sde_kms->dsi_displays[i]);
+ 
+ 	if (sde_kms->first_kickoff) {
+ 		sde_power_scale_reg_bus(&priv->phandle, VOTE_INDEX_HIGH, false);

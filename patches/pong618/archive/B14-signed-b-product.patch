@@ -1,0 +1,92 @@
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 1f5b9f6..12a1b4a 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -82,7 +82,7 @@ BOARD_BOOTCONFIG := \
+     androidboot.memcg=1 \
+     androidboot.usbcontroller=a600000.dwc3
+ 
+-# Kernel version: 6.18 (prebuilt android17-6.18 from device/nothing/Pong-kernel) or 5.10 (built here)
++# Use the qualified 6.18 prebuilt bank or build the 5.10 kernel from source.
+ TARGET_PONG_KERNEL ?= 6.18
+ 
+ TARGET_KERNEL_CLANG_VERSION := r563880c
+@@ -103,7 +103,9 @@ TARGET_KERNEL_CONFIG := \
+     vendor/debugfs.config
+ 
+ ifeq ($(TARGET_PONG_KERNEL),6.18)
+-KERNEL_PREBUILT_DIR := device/nothing/Pong-kernel
++PONG_R7_PREBUILT_DIR := device/nothing/Pong-kernel-r7-b08
++KERNEL_PREBUILT_DIR := $(PONG_R7_PREBUILT_DIR)
++$(call soong_config_set_bool,pong,r7_ucsi_init,$(if $(filter $(PONG_R7_PREBUILT_DIR),$(KERNEL_PREBUILT_DIR)),true,false))
+ TARGET_FORCE_PREBUILT_KERNEL := true
+ TARGET_PREBUILT_KERNEL := $(KERNEL_PREBUILT_DIR)/Image
+ BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_PREBUILT_DIR)/dtb
+@@ -114,11 +116,11 @@ BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(KERNEL_PREBUILT_DIR)/modules/*.ko)
+ BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load))
+ # No vendor_dlkm blocklist: the stock vendor_modprobe.sh never sets vendor.all.modules.ready
+ # when it holds only comments.
+-BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options
++BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_dlkm
+ BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(addprefix $(KERNEL_PREBUILT_DIR)/modules/,$(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.list.vendor_boot)))
+ BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.vendor_boot))
+ BOARD_VENDOR_RAMDISK_KERNEL_MODULES_BLOCKLIST_FILE := $(KERNEL_PREBUILT_DIR)/modules.blocklist
+-BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)
++BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_boot
+ BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.recovery))
+ BOARD_DO_NOT_STRIP_VENDOR_MODULES := true
+ BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES := true
+@@ -253,7 +255,6 @@ SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
+ 
+ # Verified Boot
+ BOARD_AVB_ENABLE := true
+-BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
+ BOARD_MOVE_GSI_AVB_KEYS_TO_VENDOR_BOOT := true
+ 
+ BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
+diff --git a/init/Android.bp b/init/Android.bp
+index f64a9e4..908ab7c 100644
+--- a/init/Android.bp
++++ b/init/Android.bp
+@@ -33,7 +33,10 @@ prebuilt_etc {
+ 
+ prebuilt_etc {
+     name: "init.pong618.rc",
+-    src: "init.pong618.rc",
++    src: select(soong_config_variable("pong", "r7_ucsi_init"), {
++        true: "init.pong618-r7.rc",
++        default: "init.pong618.rc",
++    }),
+     sub_dir: "init",
+     vendor: true,
+ }
+diff --git a/init/init.pong618.rc b/init/init.pong618-r7.rc
+similarity index 98%
+copy from init/init.pong618.rc
+copy to init/init.pong618-r7.rc
+index 6f3e35e..980fb8e 100644
+--- a/init/init.pong618.rc
++++ b/init/init.pong618-r7.rc
+@@ -32,6 +32,14 @@ service vendor.pong618-battery /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modul
+     oneshot
+     timeout_period 45
+ 
++service vendor.pong618-ucsi /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules ucsi_glink_qti
++    user root
++    group root system
++    seclabel u:r:vendor_modprobe:s0
++    disabled
++    oneshot
++    timeout_period 45
++
+ service vendor.pong618-bluetooth /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules msm_geni_serial btpower
+     user root
+     group root system
+@@ -230,6 +238,7 @@ on load_persist_props_action && property:ro.vendor.pong.kernel=6.18
+     restart vendor-qti-media-c2-hal-1-0
+ 
+ on property:sys.boot_completed=1 && property:ro.vendor.pong.kernel=6.18
++    start vendor.pong618-ucsi
+     # Idempotent start: normal initialization already happened after driver load.
+     start vendor.fingerprint-nothing
+     write /sys/bus/platform/devices/1d84000.ufshc/clkgate_enable 0
