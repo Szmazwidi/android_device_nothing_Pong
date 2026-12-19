@@ -300,7 +300,7 @@
   <project name="LineageOS/scripts" path="lineage/scripts" revision="d0edcaeb8597ce1a3d81867a64deffdbc0686aaf" upstream="main" dest-branch="main" groups="tools" />
   <project name="LineageOS/www" path="lineage/website" revision="cae5e9e3b212568716b865d7d532da72cb24c23b" upstream="main" dest-branch="main" groups="infra" />
   <project name="Nothing-phone-2-Development/android_kernel_nothing_sm8475-devicetrees" path="kernel/nothing/sm8475-devicetrees" revision="4b06eb8d7c0bbc548a5f3336ac201e4fb29ccaf8" upstream="lineage-23.0" dest-branch="lineage-23.0" />
-  <project name="Szmazwidi/android_device_nothing_Pong" path="device/nothing/Pong" revision="c9425ecc64ac12e9fd1dc040c5a119d4e23d865a" upstream="lineage-24.0" dest-branch="lineage-24.0" />
+  <project name="Szmazwidi/android_device_nothing_Pong" path="device/nothing/Pong" revision="c9425ecc64ac12e9fd1dc040c5a119d4e23d865a" upstream="refs/tags/archive/device-known-good-20260914" dest-branch="pong-a17-6.18.66-lineage" />
   <project name="Pong-Development/hardware_dolby" path="hardware/dolby" revision="d3f3d0e1e009bc1faebc9e4c4209e216777aa326" upstream="16" dest-branch="16" />
   <project name="Pong-Development/hardware_qcom-caf_sm8450_display" path="hardware/qcom-caf/sm8450/display" revision="030e10b9e8ab9c40d26c9560dc8649417ff0dc05" upstream="16.2" dest-branch="16.2" />
   <project name="Szmazwidi/android_kernel_nothing_sm8475" path="kernel/nothing/sm8475" revision="8b2c0753904d99b4d340ace6b0ba64961a6dfe0c" upstream="lineage-24.0" dest-branch="lineage-24.0" />

@@ -17,7 +17,7 @@
         path="device/nothing/Pong"
         remote="github-pong"
         revision="c9425ecc64ac12e9fd1dc040c5a119d4e23d865a"
-        upstream="lineage-24.0" />
+        upstream="refs/tags/archive/device-known-good-20260914" />
 
     <project
         name="Szmazwidi/android_vendor_nothing_Pong"
