@@ -2,27 +2,74 @@
 
 [Szmazwidi](https://github.com/Szmazwidi) and OpenAI Codex co-develop this port. See the [commit-by-commit credits](docs/PONG-AUTHORS.md).
 
-This development tree consolidates work by Szmazwidi, OpenAI Codex and
-the original contributors below. It selects the Goodix195 bank. The source
-snapshot does not distribute firmware, device images, keys or proprietary
-libraries. The earlier DerpFest manifests below describe historical builds.
+This is the source snapshot for the LineageOS 290 lab configuration.
+It requires separately supplied firmware, vendor libraries and a matching
+signed kernel and module set. A clean rebuild of the three public trees
+has not been verified. Earlier DerpFest manifests are historical.
 
 | Component | Source |
 | --- | --- |
-| Common kernel with PROBE174 and PM177 | [kernel](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/db40edb0810912b6c71ae3f3ade2b2dd6d9dae16) |
-| PANEL178, Goodix and the R7 module inputs | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/c1bff12ae96d36cd7307070d9a894a4b1fb2760a) |
-| Current Android changes | [patch list and base revisions](patches/pong618/README.md) |
+| Common kernel | [6.18.66](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/c3520594aa3bd0c0ea1bb37a20e61e204aaf222c) |
+| Android display, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/f0caba8655546872ada18af811f18b16d4a9806a) |
+| Recovery and charging display module | [PANEL178](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/d59707796d6d73906b74aeeef8ea75fc7a949e0e) |
+| Android changes and toolchain pin | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
 
-Build 245 booted after one incremental update from 242 without a data
-wipe. All 13 target image hashes matched after merge on the lab phone.
-The repository snapshot was checked against source files. A clean rebuild
-of these three Git tips has not been qualified.
+## Display inputs
 
-**Known issues.** The panel can reset during boot. The Dolby service
-registers, but AC-3 can stall at MediaCodec start and keep a CPU busy.
-Avoid using the experimental decoder on build 245. The isolated follow-up
-still fails channel separation. This is a development snapshot.
+The default 6.18 path is `device/nothing/Pong-kernel-display287`.
+Start with the complete matching Goodix195 layout, including its load
+lists and options. Replace these inputs while retaining the other files.
+
+| Relative path | Input |
+| --- | --- |
+| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/f0caba8655546872ada18af811f18b16d4a9806a/tools/images/pong618/dt/README.md) |
+| `modules/msm_drm.ko` | Android display from the current modules revision |
+| `recovery/msm_drm.ko` | Original PANEL178 display from the earlier modules revision |
+
+Use the same ABI and module signing identity throughout the build.
+[The ramdisk rule](display-ramdisk/Android.mk) keeps the versioned Android
+module separate from the shared recovery and charger path. Preserve the
+two mode-specific empty lists. Missing lists can select the Android driver
+during recovery. The input directory is local to the build. No private key,
+signed device image, or vendor library is provided here.
+
+## Verified behavior and limits
+
+- Build 290 booted after an incremental update from 285. All thirteen
+  image hashes matched after merge on the lab phone. The old slot is
+  not a confirmed independent backup. These are development builds.
+- Android detected nine low-power states through AIDL PowerStats V2.
+  All 31 returned count/time pairs agreed with driver reads bracketing
+  the calls. Energy meters and last-entry timestamps are unavailable.
+- The same fixed-source SurfaceView test selected 120 Hz for 23.976,
+  24, 48 and 50 fps on 290. At 24 fps the mean absolute interval error
+  fell from 8.36 to 1.22 ms. The test does not measure optical LTPO
+  rates, battery life or decoded playback.
+- The active sensor service uses HIDL. It retained its pipe and thread
+  counts across dumps after the FMQ and descriptor corrections. The
+  separate AOSP AIDL sensor front end is dormant. RichTap cancellation
+  uses one worker. CameraX initialization is covered by the Aperture patch.
+- AC-3 and E-AC-3 stereo playback passed 24 cases on build 258. The
+  dependency, channel and end-of-stream changes are included here.
+  Multichannel audio, Atmos and AC-4 remain outside that result.
+- The intermittent boot glitch remains open. On the first display
+  check build 290 received an empty reply, then a valid status. No panel
+  reset was logged. Per-thread performance hint errors remain open.
+
+## Source lineage
+
+The sensor changes build on Fabian Leutenegger (05d7a8842d76), Tyler
+Trephan (caccdca146ba) and Cosmin Tanislav (b45de8d285f6 and e21b07882465).
+Keep the [AOSP provenance file](sensors/aidl/provenance.json). DeviceExtras
+retains Pong Development and Ghosuto's work (c790ca934844). The earlier
+threshold from Adithya R (ea6ddfa00e66) remains active for the legacy
+configuration.
+
+The [gotenksIN policy](https://github.com/redducc-stuff/android_device_nothing_phone2/commit/d1af8cc1a0218c096a75c2b6bed12e4febc7bcab)
+and [redducc's follow-up](https://github.com/redducc-stuff/android_device_nothing_phone2/commit/5c8998047da207c3c2f7efdc92939c4be4e0efde)
+were comparison points. Pong reads two different RPMh files on 6.18.
+The service in this tree is a local implementation.
 
 ## Historical integrations and credits
 
