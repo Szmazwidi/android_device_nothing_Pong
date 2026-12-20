@@ -6,3 +6,6 @@ vendor.audio.feature.dmabuf.cma.memory.enable=false
 
 # CLG72: retain UFS throughput without a kernel-side scheduler lock.
 ro.vendor.pong.ufs_scheduler=mq-deadline
+
+# Allow seamless 5:1 cadence for 24 fps on the 120 Hz mode.
+debug.sf.frame_rate_multiple_threshold=0
