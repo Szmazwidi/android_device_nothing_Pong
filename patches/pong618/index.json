@@ -2153,6 +2153,7 @@
         "app/Android.bp": "01a2391d990595f2b902cb20f8b8d975a07358701fef713393e1abe52cbaf8f2",
         "app/build.gradle.kts": "91fe75ecf42571a7212e824430c2621a984332c47a3ed4da31dda5ce187bcea0",
         "app/libs/Android.bp": "b6e73c1699deaa269f77ff34de39f2831f2f826115d800c9f7c21e10b5bb1d5f",
+        "app/proguard-rules.pro": "1aa9b7a7791c8669c46cbb1a066a262a371196b2f2d8f21ab7640bb12607a35e",
         "app/soong/androidx/camera/core/imagecapture/FileUtil.java": "891d24626557d1f2fd9e5c62f00f84b63595d0d01bdbd6bd7730319628968047",
         "app/src/main/java/org/lineageos/aperture/CameraActivity.kt": "24cf975a39b054275ea1acc856a5584ce24aa51b11aa43b42f3e6a929cad667c",
         "app/src/main/java/org/lineageos/aperture/models/Camera.kt": "987250d9d9b481589ddda689da2d529485f25a215b5f9cc2f39645ed042220c2",
@@ -2170,7 +2171,7 @@
         "app/src/main/res/values/pong_camera.xml": "660cc12375989880e76d3307ba147ef2a24e600aee7acc42a493eef9008a779d"
       },
       "path": "current/packages_apps_Aperture.patch",
-      "sha256": "0a91dac2f7f5d1854c5537dc907693efeaec1ee2d14b37babc54df9ceca93ac6"
+      "sha256": "d2dd5dc68a73ff99972052c7e0c5caa9c3804f74024cb114e10309860236804b"
     },
     "packages/apps/Launcher3": {
       "base": "b6d85347b5b85780265aca1d0044988a5f9d13dd",
@@ -2246,5 +2247,12 @@
   "lab": {
     "lab/dolby-foundation.py": "a02778bdf54303d227c5b4bbfabaa9b60a435488ddfdfa6f589d7ece61a236b6",
     "metadata_diff": "archive/B01/lineage-246/dolby-link-246.patch"
+  },
+  "manifests": {
+    "current/prebuilts_r8.xml": {
+      "project": "platform/prebuilts/r8",
+      "revision": "7966fc3f199dd167c1a7acc9ea5fa62241e58b7a",
+      "sha256": "35811159d5809b77953914905d476c9178eb232990c4b23bc119551b4d774989"
+    }
   }
 }

@@ -33,3 +33,6 @@ PRODUCT_BUILD_PROP_OVERRIDES += \
 
 # Scope the two existing frame pacing flags to this product.
 PRODUCT_RELEASE_CONFIG_MAPS += device/nothing/Pong/configs/framepacing/release_config_map.textproto
+
+# ART treats the historical quicken fallback as verify on this product.
+PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Pin the tested API 37 compiler and matching host wrappers together. -->
+  <extend-project name="platform/prebuilts/r8" path="prebuilts/r8"
+                  revision="7966fc3f199dd167c1a7acc9ea5fa62241e58b7a"
+                  upstream="refs/heads/android17-qpr2-release" />
+</manifest>

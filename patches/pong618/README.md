@@ -25,7 +25,7 @@ by commit or under archive/ tags.
 | [hardware/lineage/interfaces](current/hardware_lineage_interfaces.patch) | 35a8a23815eb3fdca81714208211ed6bd133c1ea | 15 |
 | [hardware/qcom-caf/bootctrl](current/hardware_qcom-caf_bootctrl.mbox) | 25092672e644459db328b43fd1c7c57cbff65c91 | 1 |
 | [lineage-sdk](current/lineage-sdk.patch) | 501bc2129ccd4091a0c65545212ec857ef38d722 | 1 |
-| [packages/apps/Aperture](current/packages_apps_Aperture.patch) | 4114d9387aae5509534bee29776edbc934c64c24 | 18 |
+| [packages/apps/Aperture](current/packages_apps_Aperture.patch) | 4114d9387aae5509534bee29776edbc934c64c24 | 19 |
 | [packages/apps/Launcher3](current/packages_apps_Launcher3.patch) | b6d85347b5b85780265aca1d0044988a5f9d13dd | 1 |
 | [prebuilts/extract-tools](current/prebuilts_extract-tools.patch) | aaeb969a477321411279c03799f45ae9f94f770b | 1 |
 | [system/core](current/system_core.patch) | 65d661b1a536701e8b118be4e9728d7b5ca727c9 | 2 |
@@ -34,6 +34,14 @@ by commit or under archive/ tags.
 | [system/media](current/system_media.patch) | f150131cfd6d8dacecf86a3e0cded02d249296a4 | 2 |
 | [vendor/nothing/Pong](current/vendor_nothing_Pong-metadata.patch) | a3ad1dc26bdba7438b7251678e4fd2e26214b50c | 3 |
 | [vendor/qcom/opensource/healthd-ext](current/vendor_qcom_opensource_healthd-ext.patch) | 9bdd090e6b5797d339e96b060c03412f36993554 | 1 |
+
+## Compiler and CameraX
+
+For the Android 17 manifest with platform/prebuilts/r8, use
+[current/prebuilts_r8.xml](current/prebuilts_r8.xml) as a local manifest
+extension. It pins the AOSP tool and wrappers together. Apply the updated
+Aperture patch on its listed base. Keep the synchronized CameraX observer
+constructor separate from the caller's monitor ranges.
 
 ## Provenance and limits
 

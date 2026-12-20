@@ -76,6 +76,19 @@ index f86f8edf3b4a413baca51ebd651eff494c656201..efc10c8f9424da8a2b23d7cf740473c3
      sdk_version: "36",
      min_sdk_version: "26",
      apex_available: [
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 286257f20a135d90b3e0f8bd0dee3e9046113d33..6db0740a9dba08e09771478db1fd90ccd18daedc 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -28,3 +28,8 @@
+ 
+ # Suppress warnings for the dynamically loaded camera extensions library
+ -dontwarn androidx.camera.extensions.impl.advanced.**
++
++# Keep the synchronized initialization separate from the caller's monitor ranges.
++-keepclassmembers,allowshrinking,allowobfuscation class androidx.camera.view.PreviewStreamStateObserver {
++    <init>(androidx.camera.core.impl.CameraInfoInternal, androidx.lifecycle.MutableLiveData, androidx.camera.view.PreviewViewImplementation);
++}
 diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
 index 5d3c6fad07512f827fd9c99db56c473cc09ff9d2..87e1b635850f579245a5deadb578664e16127663 100644
 --- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
