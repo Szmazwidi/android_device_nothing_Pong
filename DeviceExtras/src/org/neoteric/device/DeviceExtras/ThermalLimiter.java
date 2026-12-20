@@ -286,11 +286,24 @@ public class ThermalLimiter implements OnPreferenceChangeListener {
             critical = mPrefs.getInt(KEY_TEMP_CRITICAL, TEMP_DEFAULT_CRITICAL);
         }
 
-        warm = Math.max(TEMP_MIN, Math.min(TEMP_MAX, warm));
-        high = Math.max(warm + 1, Math.min(TEMP_MAX, high));
-        critical = Math.max(high + 1, Math.min(TEMP_MAX + 2, critical));
+        int[] limits = normalizeThresholds(warm, high, critical);
+        for (int i = 0; i < limits.length; i++) {
+            limits[i] *= 10; // BatteryManager reports tenths of a degree.
+        }
+        return limits;
+    }
 
-        return new int[] {warm * 10, high * 10, critical * 10};
+    // Only the top warm setting needs a high threshold above TEMP_MAX.
+    static int maxHighThreshold(int warm) {
+        return Math.max(TEMP_MAX, warm + 1);
+    }
+
+    // Shared by the monitor and settings, including preferences saved by older builds.
+    static int[] normalizeThresholds(int warm, int high, int critical) {
+        warm = Math.max(TEMP_MIN, Math.min(TEMP_MAX, warm));
+        high = Math.max(warm + 1, Math.min(maxHighThreshold(warm), high));
+        critical = Math.max(high + 1, Math.min(TEMP_MAX + 2, critical));
+        return new int[] {warm, high, critical};
     }
 
     private static void restoreMonitorState() {

@@ -84,18 +84,6 @@
             android:label="@string/thermal_limiter_apps_title"
             android:theme="@style/Theme.SubSettingsBase.Expressive" />
 
-        <!-- OTG tile -->
-        <service
-            android:name="org.neoteric.device.DeviceExtras.OTGTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_otg_mode"
-            android:label="@string/otg_mode_title"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
         <!-- Thermal Limiter tile -->
         <service
             android:name="org.neoteric.device.DeviceExtras.ThermalLimiterTileService"

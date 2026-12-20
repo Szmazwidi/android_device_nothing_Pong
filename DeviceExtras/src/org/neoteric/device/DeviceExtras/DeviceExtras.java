@@ -38,13 +38,13 @@ import com.android.settingslib.widget.SettingsBasePreferenceFragment;
 import java.util.Set;
 
 public class DeviceExtras extends SettingsBasePreferenceFragment
-        implements Preference.OnPreferenceChangeListener {
-    public static final String KEY_OTG_SWITCH = "otg";
+        implements Preference.OnPreferenceChangeListener,
+        SharedPreferences.OnSharedPreferenceChangeListener {
     public static final String KEY_THERMAL_LIMITER = "thermal_limiter";
     public static final String KEY_THERMAL_APPS_PICKER = "thermal_limiter_apps_picker";
 
-    private static TwoStatePreference mOTGModeSwitch;
-    private static TwoStatePreference mThermalLimiter;
+    private SharedPreferences mPrefs;
+    private TwoStatePreference mThermalLimiter;
 
     private Preference mThermalAppsPicker;
     private SeekBarPreference mTempWarm;
@@ -53,18 +53,9 @@ public class DeviceExtras extends SettingsBasePreferenceFragment
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this.getContext());
+        mPrefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
         addPreferencesFromResource(R.xml.main);
         getActivity().getActionBar().setDisplayHomeAsUpEnabled(true);
-
-        // OTG
-        mOTGModeSwitch = (TwoStatePreference) findPreference(KEY_OTG_SWITCH);
-        if (OTGModeSwitch.isSupported()) {
-            mOTGModeSwitch.setChecked(OTGModeSwitch.isCurrentlyEnabled());
-            mOTGModeSwitch.setOnPreferenceChangeListener(new OTGModeSwitch());
-        } else {
-            getPreferenceScreen().removePreference(mOTGModeSwitch);
-        }
 
         // Thermal Limiter
         mThermalLimiter = (TwoStatePreference) findPreference(KEY_THERMAL_LIMITER);
@@ -74,7 +65,7 @@ public class DeviceExtras extends SettingsBasePreferenceFragment
         mTempCritical = (SeekBarPreference) findPreference(ThermalLimiter.KEY_TEMP_CRITICAL);
 
         if (ThermalLimiter.isSupported()) {
-            mThermalLimiter.setChecked(prefs.getBoolean(KEY_THERMAL_LIMITER, false));
+            mThermalLimiter.setChecked(mPrefs.getBoolean(KEY_THERMAL_LIMITER, false));
             mThermalLimiter.setOnPreferenceChangeListener(new ThermalLimiter());
 
             mThermalAppsPicker.setOnPreferenceClickListener(preference -> {
@@ -85,60 +76,78 @@ public class DeviceExtras extends SettingsBasePreferenceFragment
             mTempWarm.setOnPreferenceChangeListener(this);
             mTempHigh.setOnPreferenceChangeListener(this);
             mTempCritical.setOnPreferenceChangeListener(this);
-            updateThresholdSummaries();
+            updateThresholds(null, mTempWarm.getValue(), mTempHigh.getValue(),
+                    mTempCritical.getValue());
         } else {
             final Preference category = findPreference("thermal");
             if (category != null) {
                 getPreferenceScreen().removePreference(category);
             }
+            mThermalLimiter = null;
             mThermalAppsPicker = null;
+        }
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (mThermalLimiter != null) {
+            mPrefs.registerOnSharedPreferenceChangeListener(this);
+            // The quick settings tile can change the switch while this screen is stopped.
+            mThermalLimiter.setChecked(mPrefs.getBoolean(KEY_THERMAL_LIMITER, false));
+        }
+    }
+
+    @Override
+    public void onStop() {
+        if (mThermalLimiter != null) {
+            mPrefs.unregisterOnSharedPreferenceChangeListener(this);
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+        if (mThermalLimiter != null && (key == null || KEY_THERMAL_LIMITER.equals(key))) {
+            mThermalLimiter.setChecked(prefs.getBoolean(KEY_THERMAL_LIMITER, false));
+            ThermalLimiterTileService.refreshTile();
         }
     }
 
     @Override
     public boolean onPreferenceChange(Preference preference, Object newValue) {
         final int value = (Integer) newValue;
-        final String key = preference.getKey();
+        int warm = mTempWarm.getValue();
+        int high = mTempHigh.getValue();
+        int critical = mTempCritical.getValue();
 
-        if (ThermalLimiter.KEY_TEMP_WARM.equals(key)) {
-            if (mTempHigh.getValue() <= value) {
-                mTempHigh.setValue(value + 1);
-            }
-            if (mTempCritical.getValue() <= mTempHigh.getValue()) {
-                mTempCritical.setValue(mTempHigh.getValue() + 1);
-            }
-        } else if (ThermalLimiter.KEY_TEMP_HIGH.equals(key)) {
-            if (mTempWarm.getValue() >= value) {
-                mTempWarm.setValue(value - 1);
-            }
-            if (mTempCritical.getValue() <= value) {
-                mTempCritical.setValue(value + 1);
-            }
-        } else if (ThermalLimiter.KEY_TEMP_CRITICAL.equals(key)) {
-            if (mTempHigh.getValue() >= value) {
-                mTempHigh.setValue(value - 1);
-            }
-            if (mTempWarm.getValue() >= mTempHigh.getValue()) {
-                mTempWarm.setValue(mTempHigh.getValue() - 1);
-            }
+        if (preference == mTempWarm) {
+            warm = value;
+        } else if (preference == mTempHigh) {
+            high = value;
+            warm = Math.min(warm, high - 1);
+        } else if (preference == mTempCritical) {
+            critical = value;
+            high = Math.min(high, critical - 1);
+            warm = Math.min(warm, high - 1);
+        } else {
+            return false;
         }
-
-        updateThresholdSummary(mTempWarm, R.string.thermal_limiter_temp_summary,
-                ThermalLimiter.KEY_TEMP_WARM.equals(key) ? value : mTempWarm.getValue());
-        updateThresholdSummary(mTempHigh, R.string.thermal_limiter_temp_high_summary,
-                ThermalLimiter.KEY_TEMP_HIGH.equals(key) ? value : mTempHigh.getValue());
-        updateThresholdSummary(mTempCritical, R.string.thermal_limiter_temp_critical_summary,
-                ThermalLimiter.KEY_TEMP_CRITICAL.equals(key) ? value : mTempCritical.getValue());
+        updateThresholds(preference, warm, high, critical);
         return true;
     }
 
-    private void updateThresholdSummaries() {
-        updateThresholdSummary(mTempWarm, R.string.thermal_limiter_temp_summary,
-                mTempWarm.getValue());
-        updateThresholdSummary(mTempHigh, R.string.thermal_limiter_temp_high_summary,
-                mTempHigh.getValue());
-        updateThresholdSummary(mTempCritical, R.string.thermal_limiter_temp_critical_summary,
-                mTempCritical.getValue());
+    private void updateThresholds(Preference changed, int warm, int high, int critical) {
+        final int[] limits = ThermalLimiter.normalizeThresholds(warm, high, critical);
+        mTempHigh.setMax(ThermalLimiter.maxHighThreshold(limits[0]));
+        // AndroidX commits the edited slider after its change listener returns.
+        if (changed != mTempWarm) mTempWarm.setValue(limits[0]);
+        if (changed != mTempHigh) mTempHigh.setValue(limits[1]);
+        if (changed != mTempCritical) mTempCritical.setValue(limits[2]);
+        updateThresholdSummary(mTempWarm, R.string.thermal_limiter_temp_summary, limits[0]);
+        updateThresholdSummary(mTempHigh, R.string.thermal_limiter_temp_high_summary, limits[1]);
+        updateThresholdSummary(mTempCritical,
+                R.string.thermal_limiter_temp_critical_summary, limits[2]);
     }
 
     private void updateThresholdSummary(SeekBarPreference preference, int resId, int value) {

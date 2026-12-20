@@ -27,33 +27,11 @@ import androidx.preference.PreferenceManager;
 public class Startup extends BroadcastReceiver {
 
     @Override
-    public void onReceive(final Context context, final Intent bootintent) { 
-        boolean enabled = false;
+    public void onReceive(final Context context, final Intent bootIntent) {
         SharedPreferences sharedPrefs = PreferenceManager.getDefaultSharedPreferences(context);
-        enabled = sharedPrefs.getBoolean(DeviceExtras.KEY_OTG_SWITCH, false);
-        if (OTGModeSwitch.isSupported() && enabled) {
-        restore(OTGModeSwitch.FILE, enabled);
-        }
-
         boolean thermalEnabled = sharedPrefs.getBoolean(DeviceExtras.KEY_THERMAL_LIMITER, false);
         if (ThermalLimiter.isSupported() && thermalEnabled) {
             ThermalLimiter.startMonitoring(context);
         }
-    }
-
-    private void restore(String file, boolean enabled) {
-        if (file == null) {
-            return;
-        }
-        if (enabled) {
-            FileUtils.writeValue(file, "1");
-        }
-    }
-
-    private void restore(String file, String value) {
-        if (file == null) {
-            return;
-        }
-        FileUtils.writeValue(file, value);
     }
 }

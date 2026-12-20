@@ -21,17 +21,6 @@
 	android.title="@string/device_title">
 
     <PreferenceCategory
-        android:key="usb"
-        android:title="@string/usb_title">
-        
-    <SwitchPreferenceCompat
-            android:key="otg"
-            android:icon="@drawable/ic_otg_mode"
-            android:title="@string/otg_mode_title"
-            android:summary="@string/otg_mode_summary" />
-    </PreferenceCategory>
-
-    <PreferenceCategory
         android:key="thermal"
         android:title="@string/thermal_title">
 
@@ -66,7 +55,7 @@
             android:max="61"
             app:defaultValue="43"
             android:dependency="thermal_limiter"
-            app:min="35"
+            app:min="36"
             app:showSeekBarValue="true" />
 
         <SeekBarPreference
@@ -76,7 +65,7 @@
             android:max="62"
             app:defaultValue="45"
             android:dependency="thermal_limiter"
-            app:min="35"
+            app:min="37"
             app:showSeekBarValue="true" />
     </PreferenceCategory>
 
