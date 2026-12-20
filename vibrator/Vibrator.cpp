@@ -9,8 +9,9 @@
 #include <inttypes.h>
 #include <log/log.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <cmath>
-#include <thread>
 
 #include "aac_vibra_function.h"
 
@@ -18,19 +19,17 @@
 #define RICHTAP_MEDIUM_STRENGTH 91
 #define RICHTAP_STRONG_STRENGTH 100
 
-enum vibrationMode {
-    MODE_NONE,
-    MODE_TIMEOUT,
-    MODE_PREBAKED,
-    MODE_STREAM,
-};
-
-static vibrationMode sLastMode = MODE_NONE;
-
 namespace aidl {
 namespace android {
 namespace hardware {
 namespace vibrator {
+
+static CompletionSlot::Callback completionFor(const std::shared_ptr<IVibratorCallback>& callback) {
+    if (!callback) return {};
+    return [callback] {
+        if (!callback->onComplete().isOk()) ALOGW("Vibrator completion delivery failed");
+    };
+}
 
 Vibrator::Vibrator() {
     uint32_t deviceType = 0;
@@ -42,6 +41,7 @@ Vibrator::Vibrator() {
     }
 
     aac_vibra_looper_start();
+    mInitialized = true;
 
     ALOGI("AAC init success: %u\n", deviceType);
 }
@@ -53,37 +53,55 @@ ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Vibrator::off() {
-    bool ret = aac_vibra_looper_stopPerformHe();
+int Vibrator::restoreGainLocked() {
+    const int ret = aac_vibra_setAmplitude(0xFF);
+    if (!ret) mGain = Gain::Default;
+    return ret;
+}
 
-    if (ret) 
+ndk::ScopedAStatus Vibrator::off() {
+    std::unique_lock<std::mutex> lock(mVendorMutex);
+    if (!mInitialized)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
+    if (aac_vibra_looper_stopPerformHe())
         ALOGW("No HE effects to stop!");
-    
-    ret = aac_vibra_off();
+
+    const int ret = aac_vibra_off();
     if (ret) {
         ALOGE("AAC off failed: %d\n", ret);
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+        return ndk::ScopedAStatus::fromServiceSpecificError(ret ? ret : -EIO);
     }
 
+    if (mGain == Gain::Manual) mGain = Gain::ClearOnStart;
+    auto completed = mCompletions.take();
+    lock.unlock();
+    CompletionSlot::invoke(std::move(completed));
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
                                 const std::shared_ptr<IVibratorCallback>& callback) {
-    int32_t ret = aac_vibra_looper_on(timeoutMs);
-    if (ret < 0) {
+    if (timeoutMs <= 0)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
+    std::unique_lock<std::mutex> lock(mVendorMutex);
+    if (!mInitialized)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
+    if (mGain == Gain::ClearOnStart) {
+        const int error = restoreGainLocked();
+        if (error) return ndk::ScopedAStatus::fromServiceSpecificError(error);
+    }
+    const int32_t ret = aac_vibra_looper_on(timeoutMs);
+    if (ret <= 0) {
         ALOGE("AAC on failed: %d\n", ret);
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+        return ndk::ScopedAStatus::fromServiceSpecificError(ret ? ret : -EIO);
     }
 
-    if (callback != nullptr) {
-        std::thread([=] {
-            usleep(ret * 1000);
-            callback->onComplete();
-        }).detach();
-    }
-
-    sLastMode = MODE_TIMEOUT;
+    // AAC returns the accepted duration in ms (short requests can be
+    // rounded up). A discarded request returns zero and owns no callback.
+    auto previous = mCompletions.replace(std::chrono::milliseconds(ret),
+                                        completionFor(callback));
+    lock.unlock();
+    CompletionSlot::invoke(std::move(previous));
     return ndk::ScopedAStatus::ok();
 }
 
@@ -109,6 +127,9 @@ std::optional<uint32_t> mapEffectToPrebakedId(Effect effect) {
 ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
                                      const std::shared_ptr<IVibratorCallback>& callback,
                                      int32_t* _aidl_return) {
+    std::unique_lock<std::mutex> lock(mVendorMutex);
+    if (!mInitialized)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
     int32_t strength;
 
     if (effect == Effect::TICK || effect == Effect::CLICK)
@@ -131,9 +152,10 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
             return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
     }
 
-    if (sLastMode == MODE_STREAM)
-        aac_vibra_setAmplitude(0xFF);
-
+    if (mGain != Gain::Default) {
+        const int error = restoreGainLocked();
+        if (error) return ndk::ScopedAStatus::fromServiceSpecificError(error);
+    }
 
 #ifdef USE_RICHTAP_EFFECT_REMAP
     auto mappedEffect = mapEffectToPrebakedId(effect);
@@ -149,21 +171,16 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength es,
 #else
     int32_t ret = aac_vibra_looper_prebaked_effect(static_cast<uint32_t>(effect), strength);
 #endif
-    if (ret < 0) {
+    if (ret <= 0) {
         ALOGE("AAC perform failed: %d\n", ret);
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+        return ndk::ScopedAStatus::fromServiceSpecificError(ret ? ret : -EIO);
     }
 
-    if (callback != nullptr) {
-        std::thread([=] {
-            usleep(ret * 1000);
-            callback->onComplete();
-        }).detach();
-    }
-
+    auto previous = mCompletions.replace(std::chrono::milliseconds(ret),
+                                        completionFor(callback));
     *_aidl_return = ret;
-
-    sLastMode = MODE_PREBAKED;
+    lock.unlock();
+    CompletionSlot::invoke(std::move(previous));
     return ndk::ScopedAStatus::ok();
 }
 
@@ -177,15 +194,18 @@ ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_retu
 ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
     if (!std::isfinite(amplitude) || amplitude <= 0.0f || amplitude > 1.0f)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
-    uint8_t tmp = (uint8_t)(amplitude * 0xff);
+    std::lock_guard<std::mutex> lock(mVendorMutex);
+    if (!mInitialized)
+        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_STATE));
+    const auto tmp = std::max<uint8_t>(1, static_cast<uint8_t>(amplitude * 0xff));
 
     int32_t ret = aac_vibra_setAmplitude(tmp);
     if (ret) {
         ALOGE("AAC set amplitude failed: %d\n", ret);
-        return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
+        return ndk::ScopedAStatus::fromServiceSpecificError(ret ? ret : -EIO);
     }
 
-    sLastMode = MODE_STREAM;
+    mGain = Gain::Manual;
     return ndk::ScopedAStatus::ok();
 }
 

@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#pragma once
+
 #include <aidl/android/hardware/vibrator/BnVibrator.h>
+#include "CompletionSlot.h"
 
 namespace aidl {
 namespace android {
@@ -24,8 +27,8 @@ class Vibrator : public BnVibrator {
     ndk::ScopedAStatus getSupportedEffects(std::vector<Effect>* _aidl_return) override;
     ndk::ScopedAStatus setAmplitude(float amplitude) override;
     ndk::ScopedAStatus setExternalControl(bool enabled) override;
-    ndk::ScopedAStatus getCompositionDelayMax(int32_t* maxDelayMs);
-    ndk::ScopedAStatus getCompositionSizeMax(int32_t* maxSize);
+    ndk::ScopedAStatus getCompositionDelayMax(int32_t* maxDelayMs) override;
+    ndk::ScopedAStatus getCompositionSizeMax(int32_t* maxSize) override;
     ndk::ScopedAStatus getSupportedPrimitives(std::vector<CompositePrimitive>* supported) override;
     ndk::ScopedAStatus getPrimitiveDuration(CompositePrimitive primitive,
                                             int32_t* durationMs) override;
@@ -44,6 +47,16 @@ class Vibrator : public BnVibrator {
     ndk::ScopedAStatus getSupportedBraking(std::vector<Braking>* supported) override;
     ndk::ScopedAStatus composePwle(const std::vector<PrimitivePwle>& composite,
                                    const std::shared_ptr<IVibratorCallback>& callback) override;
+
+  private:
+    // setAmplitude applies to on(), never to a preset. AAC off() may leave the
+    // gain intact. Reset it lazily, after stopping and before the next start.
+    enum class Gain { Default, Manual, ClearOnStart };
+    int restoreGainLocked();
+    Gain mGain = Gain::Default;
+    std::mutex mVendorMutex;
+    bool mInitialized = false;
+    CompletionSlot mCompletions;
 };
 
 }  // namespace vibrator
