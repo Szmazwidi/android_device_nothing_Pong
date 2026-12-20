@@ -58,6 +58,8 @@ Return<Result> SensorsSubHal::activate(int32_t sensorHandle, bool enabled) {
     auto sensor = mSensors.find(sensorHandle);
     if (sensor != mSensors.end()) {
         sensor->second->activate(enabled);
+        // Keep disable idempotent, including after a failed initialization.
+        if (enabled && sensor->second->stopped()) return Result::INVALID_OPERATION;
         return Result::OK;
     }
     return Result::BAD_VALUE;

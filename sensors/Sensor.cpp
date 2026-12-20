@@ -29,6 +29,9 @@
 
 namespace {
 
+constexpr char kFingerState[] = "/sys/devices/platform/goodix_ts.0/fp_state";
+constexpr char kSingleTap[] = "/sys/devices/platform/goodix_ts.0/single_tap";
+
 static void wakePoll(int fd) {
     if (fd < 0) return;
     const char value = '1';
@@ -154,6 +157,29 @@ Sensor::Sensor(int32_t sensorHandle, ISensorsEventCallback* callback)
 
 Sensor::~Sensor() {
     stopAndJoin(-1);
+}
+
+// Called at construction or with mRunMutex held on an explicit enable.
+// A failed start must leave no descriptors behind. Keep the handle stable so
+// the framework can retry it without rebuilding the static sensor list.
+void Sensor::startPollWorker(const char* node, pollfd (&polls)[2], int (&wakePipe)[2],
+                             int& sensorFd) {
+    mStopThread = true;
+    if (pipe2(wakePipe, O_NONBLOCK | O_CLOEXEC) < 0) {
+        ALOGE("Cannot create wake pipe for %s (%d)", node, errno);
+        return;
+    }
+    sensorFd = open(node, O_RDONLY | O_CLOEXEC);
+    if (sensorFd < 0) {
+        const int error = errno;
+        closePollFds(wakePipe, sensorFd);
+        ALOGE("Cannot open %s (%d)", node, error);
+        return;
+    }
+    polls[0] = {.fd = wakePipe[0], .events = POLLIN};
+    polls[1] = {.fd = sensorFd, .events = POLLERR | POLLPRI};
+    mStopThread = false;
+    mRunThread = std::thread(startThread, this);
 }
 
 void Sensor::stopAndJoin(int wakeFd) {
@@ -304,35 +330,7 @@ UdfpsSensor::UdfpsSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
     mSensorInfo.power = 0;
     mSensorInfo.flags |= SensorFlagBits::WAKE_UP;
 
-    int rc;
-
-    rc = pipe2(mWaitPipeFd, O_NONBLOCK | O_CLOEXEC);
-    if (rc < 0) {
-        mWaitPipeFd[0] = -1;
-        mWaitPipeFd[1] = -1;
-        ALOGE("failed to open wait pipe: %d", rc);
-    }
-
-    mPollFd = open("/sys/devices/platform/goodix_ts.0/fp_state", O_RDONLY | O_CLOEXEC);
-    if (mPollFd < 0) {
-        ALOGE("failed to open poll fd: %d", mPollFd);
-    }
-
-    if (mWaitPipeFd[0] < 0 || mWaitPipeFd[1] < 0 || mPollFd < 0) {
-        mStopThread = true;
-        return;
-    }
-
-    mPolls[0] = {
-            .fd = mWaitPipeFd[0],
-            .events = POLLIN,
-    };
-
-    mPolls[1] = {
-            .fd = mPollFd,
-            .events = POLLERR | POLLPRI,
-    };
-    mRunThread = std::thread(startThread, this);
+    startPollWorker(kFingerState, mPolls, mWaitPipeFd, mPollFd);
 }
 
 UdfpsSensor::~UdfpsSensor() {
@@ -342,6 +340,9 @@ UdfpsSensor::~UdfpsSensor() {
 
 void UdfpsSensor::activate(bool enable) {
     std::lock_guard<std::mutex> lock(mRunMutex);
+    if (enable && !mRunThread.joinable()) {
+        startPollWorker(kFingerState, mPolls, mWaitPipeFd, mPollFd);
+    }
 
     if (!mStopThread && mIsEnabled != enable) {
         mIsEnabled = enable;
@@ -353,7 +354,7 @@ void UdfpsSensor::activate(bool enable) {
 
 void UdfpsSensor::setOperationMode(OperationMode mode) {
     std::lock_guard<std::mutex> lock(mRunMutex);
-    if (!mStopThread && mMode != mode) {
+    if (mMode != mode) {
         mMode = mode;
         ++mPollGeneration;
         interruptPoll();
@@ -432,35 +433,7 @@ SingleTapSensor::SingleTapSensor(int32_t sensorHandle, ISensorsEventCallback* ca
 
     mCoordinatePath = "/sys/devices/platform/goodix_ts.0/gesture/touch_data";
 
-    int rc;
-
-    rc = pipe2(mWaitPipeFd, O_NONBLOCK | O_CLOEXEC);
-    if (rc < 0) {
-        mWaitPipeFd[0] = -1;
-        mWaitPipeFd[1] = -1;
-        ALOGE("failed to open wait pipe: %d", rc);
-    }
-
-    mPollFd = open("/sys/devices/platform/goodix_ts.0/single_tap", O_RDONLY | O_CLOEXEC);
-    if (mPollFd < 0) {
-        ALOGE("failed to open poll fd: %d", mPollFd);
-    }
-
-    if (mWaitPipeFd[0] < 0 || mWaitPipeFd[1] < 0 || mPollFd < 0) {
-        mStopThread = true;
-        return;
-    }
-
-    mPolls[0] = {
-            .fd = mWaitPipeFd[0],
-            .events = POLLIN,
-    };
-
-    mPolls[1] = {
-            .fd = mPollFd,
-            .events = POLLERR | POLLPRI,
-    };
-    mRunThread = std::thread(startThread, this);
+    startPollWorker(kSingleTap, mPolls, mWaitPipeFd, mPollFd);
 }
 
 SingleTapSensor::~SingleTapSensor() {
@@ -470,6 +443,9 @@ SingleTapSensor::~SingleTapSensor() {
 
 void SingleTapSensor::activate(bool enable) {
     std::lock_guard<std::mutex> lock(mRunMutex);
+    if (enable && !mRunThread.joinable()) {
+        startPollWorker(kSingleTap, mPolls, mWaitPipeFd, mPollFd);
+    }
 
     if (!mStopThread && mIsEnabled != enable) {
         mIsEnabled = enable;
@@ -481,7 +457,7 @@ void SingleTapSensor::activate(bool enable) {
 
 void SingleTapSensor::setOperationMode(OperationMode mode) {
     std::lock_guard<std::mutex> lock(mRunMutex);
-    if (!mStopThread && mMode != mode) {
+    if (mMode != mode) {
         mMode = mode;
         ++mPollGeneration;
         interruptPoll();

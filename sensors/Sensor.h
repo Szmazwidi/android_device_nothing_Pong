@@ -54,6 +54,7 @@ class Sensor {
     virtual ~Sensor();
 
     const SensorInfo& getSensorInfo() const;
+    bool stopped() const { return mStopThread.load(); }
     virtual void batch(int32_t samplingPeriodNs);
     virtual void activate(bool enable);
     virtual Result flush();
@@ -67,6 +68,8 @@ class Sensor {
     virtual std::vector<Event> readEvents();
     static void startThread(Sensor* sensor);
     void stopAndJoin(int wakeFd);
+    __attribute__((visibility("hidden"))) void startPollWorker(
+            const char* node, pollfd (&polls)[2], int (&wakePipe)[2], int& sensorFd);
 
     bool isWakeUpSensor();
 
@@ -111,8 +114,8 @@ class UdfpsSensor : public OneShotSensor {
     void interruptPoll();
 
     struct pollfd mPolls[2];
-    int mWaitPipeFd[2];
-    int mPollFd;
+    int mWaitPipeFd[2] = {-1, -1};
+    int mPollFd = -1;
 
     int mScreenX;
     int mScreenY;
@@ -137,8 +140,8 @@ class SingleTapSensor : public OneShotSensor {
     std::string mCoordinatePath;
 
     struct pollfd mPolls[2];
-    int mWaitPipeFd[2];
-    int mPollFd;
+    int mWaitPipeFd[2] = {-1, -1};
+    int mPollFd = -1;
 };
 
 }  // namespace implementation
