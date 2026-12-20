@@ -43,6 +43,14 @@ void HalProxyCallbackBase::postEvents(const std::vector<V2_1::Event>& events,
     if (events.empty() || !mCallback->areThreadsRunning()) return;
     size_t numWakeupEvents;
     std::vector<V2_1::Event> processedEvents = processEvents(events, &numWakeupEvents);
+    if (processedEvents.empty()) return;
+    if (processedEvents.size() != events.size() && numWakeupEvents == 0 &&
+        wakelock.isLocked()) {
+        // Only a filtered wake-up sample held the lock. Keep the original
+        // scoped token local and send the remaining non-wake events unlocked.
+        mCallback->postEventsToMessageQueue(processedEvents, 0, createScopedWakelock(false));
+        return;
+    }
     if (numWakeupEvents > 0) {
         ALOG_ASSERT(wakelock.isLocked(),
                     "Wakeup events posted while wakelock unlocked for subhal"
@@ -70,9 +78,13 @@ std::vector<V2_1::Event> HalProxyCallbackBase::processEvents(const std::vector<V
         event.sensorHandle = setSubHalIndex(event.sensorHandle, mSubHalIndex);
         const V2_1::SensorInfo& sensor = mCallback->getSensorInfo(event.sensorHandle);
 
-        if (sensor.type == V2_1::SensorType::PICK_UP_GESTURE
-            && event.u.scalar != 1) {
-            continue;
+        // Match the type advertised by HalProxy::initializeSensorList().
+        // Only gesture samples carry a scalar. Preserve control events.
+        if (sensor.type == V2_1::SensorType::PICK_UP_GESTURE &&
+            (event.sensorType == V2_1::SensorType::WRIST_TILT_GESTURE ||
+             event.sensorType == V2_1::SensorType::PICK_UP_GESTURE)) {
+            if (event.u.scalar != 1.0f) continue;
+            event.sensorType = sensor.type;
         }
 
         if ((sensor.flags & V1_0::SensorFlagBits::WAKE_UP) != 0) {

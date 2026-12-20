@@ -45,8 +45,8 @@
     "sensors/aidl/android.hardware.sensors-service.nothing-aidl.rc": {
       "status": "MODIFIED",
       "original_path": "sensors/aidl/multihal/android.hardware.sensors-service-multihal.rc",
-      "adaptation": "Service/binary name only",
-      "sha256": "e9d78841a9f0825eff3b0a009a9d194500b0241d263d3a9b043871caf0f09f2f"
+      "adaptation": "Pong service/binary name and existing HIDL supplementary groups",
+      "sha256": "9793c79f468eb8bf8fe9e0e2f4fe02720bc371c7ba6701b81deb0de10a962929"
     },
     "sensors/aidl/android.hardware.sensors-nothing-aidl.xml": {
       "status": "VERBATIM",
