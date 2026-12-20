@@ -397,6 +397,11 @@ PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
 
+# Sleep residency counters exported by the 6.18 Pong driver.
+ifeq ($(TARGET_PONG_KERNEL),6.18)
+PRODUCT_PACKAGES += android.hardware.power.stats-service.pong
+endif
+
 # PowerShare
 PRODUCT_PACKAGES += \
     vendor.lineage.powershare-service.default

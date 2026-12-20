@@ -71,3 +71,7 @@ genfscon sysfs /devices/virtual/fastrpc_legacy/adsprpc-smd/wakeup u:object_r:sys
 genfscon sysfs /devices/virtual/input/input3/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/virtual/misc/fastrpc-cdsp-secure/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/virtual/misc/fastrpc-cdsp/wakeup u:object_r:sysfs_wakeup:s0
+
+# Firmware counters named by soc_sleep_stats on Pong 6.18
+genfscon sysfs /module/soc_sleep_stats/soc_sleep/nt_rpmh_stats  u:object_r:vendor_sysfs_pong_powerstats:s0
+genfscon sysfs /module/soc_sleep_stats/rpmh_stats/nt_master_stats  u:object_r:vendor_sysfs_pong_powerstats:s0

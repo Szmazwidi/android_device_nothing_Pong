@@ -1,0 +1,4 @@
+service vendor.power.stats-pong /vendor/bin/hw/android.hardware.power.stats-service.pong
+    class hal
+    user system
+    group system

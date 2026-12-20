@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.power.stats-service.pong",
+    vendor: true,
+    relative_install_path: "hw",
+    init_rc: ["power.stats-pong.rc"],
+    vintf_fragments: ["power.stats-pong.xml"],
+    srcs: [
+        "Counters.cpp",
+        "PowerStats.cpp",
+        "service.cpp",
+    ],
+    static_libs: ["android.hardware.power.stats-V2-ndk"],
+    shared_libs: ["libbinder_ndk"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}

@@ -1,1 +1,4 @@
 rw_dir_file(hal_power_default, proc)
+
+# IPowerStats reads two firmware counters. No control writes.
+allow hal_power_stats_default vendor_sysfs_pong_powerstats:file { getattr open read };
