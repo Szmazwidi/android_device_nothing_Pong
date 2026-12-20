@@ -2,7 +2,7 @@
 
 [Szmazwidi](https://github.com/Szmazwidi) and OpenAI Codex co-develop this port. See the [commit-by-commit credits](docs/PONG-AUTHORS.md).
 
-This is the source snapshot for the LineageOS 290 lab configuration.
+This is the source snapshot for the LineageOS 296 lab configuration.
 It requires separately supplied firmware, vendor libraries and a matching
 signed kernel and module set. A clean rebuild of the three public trees
 has not been verified. Earlier DerpFest manifests are historical.
@@ -34,28 +34,46 @@ two mode-specific empty lists. Missing lists can select the Android driver
 during recovery. The input directory is local to the build. No private key,
 signed device image, or vendor library is provided here.
 
+## Sensors on build 296
+
+For the Android 17 build on this phone, set `PONG_SENSORS_AIDL := true`
+before inheriting `device/nothing/Pong/device.mk`. On this configuration
+the product selects `android.hardware.sensors-service.nothing-aidl`.
+With the flag unset or false the tree still selects the HIDL 2.1 service.
+Install exactly one provider. Both use the same SSC and Nothing sub-HALs.
+The [AOSP source inventory](sensors/aidl/provenance.json) records the
+stable AIDL V3 front end. Keep the matching [platform patches](patches/pong618/README.md).
+
 ## Verified behavior and limits
 
-- Build 290 booted after an incremental update from 285. All thirteen
+- Build 296 booted after an incremental update from 290. All thirteen
   image hashes matched after merge on the lab phone. The old slot is
   not a confirmed independent backup. These are development builds.
-- Android detected nine low-power states through AIDL PowerStats V2.
+- On 290 Android detected nine low-power states through AIDL PowerStats V2.
   All 31 returned count/time pairs agreed with driver reads bracketing
   the calls. Energy meters and last-entry timestamps are unavailable.
 - The same fixed-source SurfaceView test selected 120 Hz for 23.976,
   24, 48 and 50 fps on 290. At 24 fps the mean absolute interval error
   fell from 8.36 to 1.22 ms. The test does not measure optical LTPO
   rates, battery life or decoded playback.
-- The active sensor service uses HIDL. It retained its pipe and thread
-  counts across dumps after the FMQ and descriptor corrections. The
-  separate AOSP AIDL sensor front end is dormant. RichTap cancellation
-  uses one worker. CameraX initialization is covered by the Aperture patch.
+- Both services exposed the same 41 hardware sensors and 49 Android
+  descriptors. On 296 the accelerometer, gyroscope and rotation vector
+  delivered 1,492 events across immediate and batched runs at 50 Hz.
+  All six flushes completed. The service returned to 28 descriptors
+  and 14 threads. The test did not simulate resource exhaustion on the
+  phone. The ARM64 sub-HAL was tested separately in QEMU for that case.
+  Physical wake gestures after deep sleep still need testing on 296.
+- Two ADPF sessions sharing a thread previously displaced each other's
+  retry state. In matched windows the process recorded 38.03 denied
+  requests per second on 296, down from 166.83 on 290. The requested
+  minimum still failed to take effect. Battery life was not measured.
+- RichTap cancellation uses one worker. CameraX initialization is covered
+  by the Aperture patch.
 - AC-3 and E-AC-3 stereo playback passed 24 cases on build 258. The
   dependency, channel and end-of-stream changes are included here.
   Multichannel audio, Atmos and AC-4 remain outside that result.
-- The intermittent boot glitch remains open. On the first display
-  check build 290 received an empty reply, then a valid status. No panel
-  reset was logged. Per-thread performance hint errors remain open.
+- The intermittent boot glitch remains open. On 296 the first panel
+  status read succeeded. No observer was present for the transition.
 
 ## Source lineage
 
