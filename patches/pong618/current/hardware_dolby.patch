@@ -1,8 +1,62 @@
 diff --git a/Android.bp b/Android.bp
-index 06fbb1c53b8f60488240ec442abce0d8ec484e68..1b5ce4523b0f37aa10f6c5fd97938feea35e98df 100644
+index 06fbb1c53b8f60488240ec442abce0d8ec484e68..877f78069c26a811381f240fc6d67dfb72f93171 100644
 --- a/Android.bp
 +++ b/Android.bp
-@@ -310,20 +310,33 @@ cc_prebuilt_binary {
+@@ -15,6 +15,31 @@
+ soong_namespace {
+ }
+ 
++// Keep the shipped inputs untouched. The Dolby wrapper uses the v33 foundation ABI.
++genrule {
++    name: "pong_libcodec2_soft_ac4dec_v33",
++    tools: ["pong_dolby_extract_018"],
++    srcs: ["proprietary/vendor/lib64/libcodec2_soft_ac4dec.so"],
++    out: ["libcodec2_soft_ac4dec.so"],
++    cmd: "echo '1f285a5f27362629cb3689e483e9a73e58b128bd9773355f8aa813982e6ae502  $(in)' | sha256sum -c - && " +
++        "$(location pong_dolby_extract_018) --replace-needed libstagefright_foundation.so " +
++        "libstagefright_foundation-v33.so --output $(out) $(in) && " +
++        "echo '778a3b719f0db43900a909f7d574124c9cc4f118681c2fd6e360aafac3659279  $(out)' | sha256sum -c -",
++    visibility: ["//visibility:private"],
++}
++
++genrule {
++    name: "pong_libcodec2_soft_ddpdec_v33",
++    tools: ["pong_dolby_extract_018"],
++    srcs: ["proprietary/vendor/lib64/libcodec2_soft_ddpdec.so"],
++    out: ["libcodec2_soft_ddpdec.so"],
++    cmd: "echo 'b81d25317f8ee904e685b738e34d1ec4230e349f8de23d828c48b84ff96d46c1  $(in)' | sha256sum -c - && " +
++        "$(location pong_dolby_extract_018) --replace-needed libstagefright_foundation.so " +
++        "libstagefright_foundation-v33.so --output $(out) $(in) && " +
++        "echo '1297f527682d1a027c4333bea3fd54331ca9d303e9e0ac2474c55c2879b4cc28  $(out)' | sha256sum -c -",
++    visibility: ["//visibility:private"],
++}
++
+ cc_prebuilt_library_shared {
+ 	name: "libcodec2_soft_ddpdec",
+ 	owner: "xiaomi",
+@@ -23,8 +48,8 @@ cc_prebuilt_library_shared {
+ 	},
+ 	target: {
+ 		android_arm64: {
+-			srcs: ["proprietary/vendor/lib64/libcodec2_soft_ddpdec.so"],
+-			shared_libs: ["libhidlbase", "vendor.dolby.hardware.dms@2.0", "libdeccfg", "libstagefright_foundation", "libcodec2_soft_common", "libsfplugin_ccodec_utils", "libcutils", "libbase", "liblog", "libcodec2", "libcodec2_vndk", "libutils", "libcodec2_soft_dolby", "libcodec2_store_dolby", "libc++", "libc", "libm", "libdl", ],
++			srcs: [":pong_libcodec2_soft_ddpdec_v33"],
++			shared_libs: ["libhidlbase", "vendor.dolby.hardware.dms@2.0", "libdeccfg", "libstagefright_foundation-v33", "libcodec2_soft_common", "libsfplugin_ccodec_utils", "libcutils", "libbase", "liblog", "libcodec2", "libcodec2_vndk", "libutils", "libcodec2_soft_dolby", "libcodec2_store_dolby", "libc++", "libc", "libm", "libdl", ],
+ 		},
+ 	},
+ 	compile_multilib: "64",
+@@ -159,8 +184,8 @@ cc_prebuilt_library_shared {
+ 	},
+ 	target: {
+ 		android_arm64: {
+-			srcs: ["proprietary/vendor/lib64/libcodec2_soft_ac4dec.so"],
+-			shared_libs: ["libhidlbase", "vendor.dolby.hardware.dms@2.0", "libdeccfg", "libstagefright_foundation", "libcodec2_soft_common", "libcutils", "libbase", "liblog", "libcodec2", "libcodec2_vndk", "libutils", "libsfplugin_ccodec_utils", "libcodec2_soft_dolby", "libcodec2_store_dolby", "libc++", "libc", "libm", "libdl", ],
++			srcs: [":pong_libcodec2_soft_ac4dec_v33"],
++			shared_libs: ["libhidlbase", "vendor.dolby.hardware.dms@2.0", "libdeccfg", "libstagefright_foundation-v33", "libcodec2_soft_common", "libcutils", "libbase", "liblog", "libcodec2", "libcodec2_vndk", "libutils", "libsfplugin_ccodec_utils", "libcodec2_soft_dolby", "libcodec2_store_dolby", "libc++", "libc", "libm", "libdl", ],
+ 		},
+ 	},
+ 	compile_multilib: "64",
+@@ -310,20 +335,33 @@ cc_prebuilt_binary {
  	soc_specific: true,
  }
  

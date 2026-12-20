@@ -2045,6 +2045,11 @@
     "frameworks/av": {
       "base": "ae8bda2e78587e102674a90c4f473c5653c863dd",
       "files_sha256": {
+        "media/codec2/sfplugin/CCodec.cpp": "552ac6041f392adeeedab97c725ec56a8138ea171e9b1d1e4c8a4e0c228c716b",
+        "media/codec2/sfplugin/CCodecBufferChannel.cpp": "2c46ac8455c7b19f1b2d25ecf0cb7746e09fdd6a11247ab7e02953150e199e78",
+        "media/codec2/sfplugin/CCodecBufferChannel.h": "19524b8051ff0363460dff7476b27d48371522855d00d67c6df8fb6e8acaf43a",
+        "media/codec2/sfplugin/PongDolbySilence.h": "aaad9ff439a6d013c561faf9d68c491b139ab29047b4797d21918535f9f9d9dc",
+        "media/codec2/sfplugin/PongDolbyTail.h": "30261248ab1e59a6af5843b6b1f06459111d1c57c0dc7c44d43b5a163df6c27e",
         "media/libstagefright/MPEG4Writer.cpp": "69a22209bdd61b6534acd9b0af2875851f3ce9855bcdce40dbae0adb3327d8fc",
         "media/libstagefright/MediaCodec.cpp": "7853f48aab5e3f5918375c349a2c1c64c9f1b76284b4b7af50b95247b6114b27",
         "services/camera/libcameraservice/Android.bp": "215f6b3f739898d38c5a0b6afaba7e10e1380e6e374f50c322ceb76e9922da6b",
@@ -2056,7 +2061,7 @@
         "services/camera/libcameraservice/device3/Camera3Device.cpp": "f5f7753be5e8b7d216860d8e9026561fccb9bd47d2547f2ef97bb9c119aa6297"
       },
       "path": "current/frameworks_av.patch",
-      "sha256": "df401dad501bca1a2265ff7721ea1eb5c06f1e344fdeb2c9757509590ceffef8"
+      "sha256": "1641f3f08e43ee37114b14d5a27d55a3c9814e90cbad4de80f7d86c773f8a5ed"
     },
     "frameworks/base": {
       "base": "d544295f8ee9eaf83fb3dbc32aee11d496712b9b",
@@ -2088,11 +2093,11 @@
     "hardware/dolby": {
       "base": "0bae4ceb87b2d3ff0bf66c592b964c0380d1c99a",
       "files_sha256": {
-        "Android.bp": "e47015ec3b29a49d4728f1364d76af8885f6d2417a20bbb2063eea40f89d06c6",
+        "Android.bp": "9737f8d99d2d4d4cb6fe957a45431a7e5ab5f87f697732a4d07d5a24e32bd1fa",
         "c2/service.cpp": "b7d19d3fe12e07c1572895c9342c23778751e29d047fbd0563c5fb0a216f6a16"
       },
       "path": "current/hardware_dolby.patch",
-      "sha256": "29d568bc91f27be707c7313b59136ca766bd2e217871a08876ff7930c569439b"
+      "sha256": "92f13d18f91ab5200935dec02dd94f08bd41b9497c0e056783000f64cbb2cb9a"
     },
     "hardware/google/pixel": {
       "base": "8bd3c71cf2be40cfbe8f5a4b9bf5574ee9fbc624",
@@ -2174,6 +2179,14 @@
       },
       "path": "current/packages_apps_Launcher3.patch",
       "sha256": "e3b0c1e5f5014f8eb4baeedb2a798e3bd4dfc3fd7c8f13d533f217d36a8fa62a"
+    },
+    "prebuilts/extract-tools": {
+      "base": "aaeb969a477321411279c03799f45ae9f94f770b",
+      "files_sha256": {
+        "Android.bp": "32051bd62ca3837201cd5969f71a43de1b974faaad3e86d6379601588c8c8818"
+      },
+      "path": "current/prebuilts_extract-tools.patch",
+      "sha256": "e1559a930541ed8a644765b3f588f8c9b900ebd186075c67871b4c8931fd37d9"
     },
     "system/core": {
       "base": "65d661b1a536701e8b118be4e9728d7b5ca727c9",

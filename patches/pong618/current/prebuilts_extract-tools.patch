@@ -1,0 +1,17 @@
+diff --git a/Android.bp b/Android.bp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1685bf7cf397b9b824b0416ec38f7b4d17a8ad17
+--- /dev/null
++++ b/Android.bp
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: Apache-2.0
++// Local Pong host tool. No part of this module is installed on the target.
++prebuilt_build_tool {
++    name: "pong_dolby_extract_018",
++    target: {
++        linux: {
++            src: "linux-x86/bin/patchelf-0_18",
++        },
++    },
++    visibility: ["//hardware/dolby:__pkg__"],
++}

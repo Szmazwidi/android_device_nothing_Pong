@@ -17,7 +17,7 @@ by commit or under archive/ tags.
 | --- | --- | ---: |
 | [bootable/recovery](current/bootable_recovery.patch) | 1cdebe4061372e9abb5dc738002ad6c707f7c534 | 10 |
 | [build/make](current/build_make.patch) | 90d006387398ae6899145e6531a304500cfa0f70 | 1 |
-| [frameworks/av](current/frameworks_av.patch) | ae8bda2e78587e102674a90c4f473c5653c863dd | 9 |
+| [frameworks/av](current/frameworks_av.patch) | ae8bda2e78587e102674a90c4f473c5653c863dd | 14 |
 | [frameworks/base](current/frameworks_base.patch) | d544295f8ee9eaf83fb3dbc32aee11d496712b9b | 9 |
 | [frameworks/native](current/frameworks_native.patch) | 2366c0f273df2d37a667e96c1c267d3459bf4568 | 4 |
 | [hardware/dolby](current/hardware_dolby.patch) | 0bae4ceb87b2d3ff0bf66c592b964c0380d1c99a | 2 |
@@ -27,6 +27,7 @@ by commit or under archive/ tags.
 | [lineage-sdk](current/lineage-sdk.patch) | 501bc2129ccd4091a0c65545212ec857ef38d722 | 1 |
 | [packages/apps/Aperture](current/packages_apps_Aperture.patch) | 4114d9387aae5509534bee29776edbc934c64c24 | 18 |
 | [packages/apps/Launcher3](current/packages_apps_Launcher3.patch) | b6d85347b5b85780265aca1d0044988a5f9d13dd | 1 |
+| [prebuilts/extract-tools](current/prebuilts_extract-tools.patch) | aaeb969a477321411279c03799f45ae9f94f770b | 1 |
 | [system/core](current/system_core.patch) | 65d661b1a536701e8b118be4e9728d7b5ca727c9 | 2 |
 | [system/extras](current/system_extras.patch) | 378b92d7f4511cb3f23a34fecc694b9704530374 | 1 |
 | [system/fs/fs_mgr](current/system_fs_fs_mgr.patch) | b1dd5c6ccee0aa3019020925204ed72942a822be | 3 |
@@ -47,14 +48,15 @@ by commit or under archive/ tags.
 - The Dolby service is based on the source integration by
   [inferno0230](https://github.com/sony-nagara/proprietary_vendor_sony_extras/commit/44f946198589ea620792c6f95f4f25955d3c5362).
   Compare [sreelekshman's source wrapper](https://github.com/sreelekshman/hardware_dolby/commit/ec355861d91ade78e8126d586445c06a73c7dcb0).
-- The separate [Dolby dependency trial](archive/B01/lineage-246/dolby-link-246.patch)
-  and [output-only preparation tool](lab/dolby-foundation.py) are outside
-  the installed set. Run the latter with Python 3 from an Android checkout
-  and pass --out with a new path outside that checkout. It requires the
-  exact original inputs. The metadata patch describes the corresponding
-  dependencies. See the [analogous v33 change](https://github.com/GADGETN1K/android_device_realme_RMX3511/commit/32cbe8b31435050312c9a3d63227406d699a9fe9).
-  Both AC-3 and E-AC-3 completed in an isolated store, but the stereo
-  separation test failed. The public playback path remains unqualified.
+- Use the three current patches for hardware/dolby, frameworks/av and
+  prebuilts/extract-tools together. The Soong rules handle the two v33
+  dependencies in the output directory. They require the original
+  locally supplied inputs. The [old experiment](archive/B01/lineage-246/dolby-link-246.patch)
+  and lab preparation tool predate this change. Do not layer them on top.
+  See the [Realme compatibility reference](https://github.com/GADGETN1K/android_device_realme_RMX3511/commit/32cbe8b31435050312c9a3d63227406d699a9fe9).
+  The public MediaCodec path on 258 passed 24 stereo PCM16 runs with
+  AC-3 and E-AC-3 in MP4 and MKV, including both EOS forms and the tail.
+  This result does not qualify 5.1, Atmos or AC-4.
 - Archive mailboxes retain upstream author and sign-off fields. Plain
   diffs retain the original file notices where present. Some historical
   inputs lack author metadata. Packaging does not reassign authorship.
