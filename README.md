@@ -2,7 +2,7 @@
 
 [Szmazwidi](https://github.com/Szmazwidi) and OpenAI Codex co-develop this port. See the [commit-by-commit credits](docs/PONG-AUTHORS.md).
 
-This is the source snapshot for the LineageOS 296 lab configuration.
+This is the source snapshot for the LineageOS 302 lab configuration.
 It requires separately supplied firmware, vendor libraries and a matching
 signed kernel and module set. A clean rebuild of the three public trees
 has not been verified. Earlier DerpFest manifests are historical.
@@ -10,7 +10,7 @@ has not been verified. Earlier DerpFest manifests are historical.
 | Component | Source |
 | --- | --- |
 | Common kernel | [6.18.66](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/c3520594aa3bd0c0ea1bb37a20e61e204aaf222c) |
-| Android display, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/f0caba8655546872ada18af811f18b16d4a9806a) |
+| Android display, SDSP, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/a199c04bf8c93020cbd74381d59c3d66219f4c14) |
 | Recovery and charging display module | [PANEL178](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/d59707796d6d73906b74aeeef8ea75fc7a949e0e) |
 | Android changes and toolchain pin | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
@@ -23,8 +23,9 @@ lists and options. Replace these inputs while retaining the other files.
 
 | Relative path | Input |
 | --- | --- |
-| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/f0caba8655546872ada18af811f18b16d4a9806a/tools/images/pong618/dt/README.md) |
+| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/a199c04bf8c93020cbd74381d59c3d66219f4c14/tools/images/pong618/dt/README.md) |
 | `modules/msm_drm.ko` | Android display from the current modules revision |
+| `modules/frpc-legacy-sdsp.ko` | Sensor DSP driver from the current modules revision |
 | `recovery/msm_drm.ko` | Original PANEL178 display from the earlier modules revision |
 
 Use the same ABI and module signing identity throughout the build.
@@ -34,7 +35,7 @@ two mode-specific empty lists. Missing lists can select the Android driver
 during recovery. The input directory is local to the build. No private key,
 signed device image, or vendor library is provided here.
 
-## Sensors on build 296
+## Sensors on builds 296 and 302
 
 For the Android 17 build on this phone, set `PONG_SENSORS_AIDL := true`
 before inheriting `device/nothing/Pong/device.mk`. On this configuration
@@ -46,6 +47,17 @@ stable AIDL V3 front end. Keep the matching [platform patches](patches/pong618/R
 
 ## Verified behavior and limits
 
+- Build 302 booted after an incremental update from 296. All thirteen
+  image hashes and 293 module files matched after merge. The same display
+  module needed one panel status retry and logged seven RSC vblank
+  timeouts after switches to 60 Hz. Visual handoff remains unverified.
+- On 296 the test app could not open any of the advertised direct sensor
+  channels. After the SDSP change all 14 sensor and rate combinations
+  delivered records and stopped. Thirteen passed the full timing checks.
+  The uncalibrated gyroscope at `RATE_VERY_FAST` produced a backwards
+  timestamp on its fourth sample in three of eight follow-up runs.
+  With the same five clients the HAL retained 40 file descriptors and
+  18 threads. No direct connections remained open.
 - Build 296 booted after an incremental update from 290. All thirteen
   image hashes matched after merge on the lab phone. The old slot is
   not a confirmed independent backup. These are development builds.
@@ -62,7 +74,7 @@ stable AIDL V3 front end. Keep the matching [platform patches](patches/pong618/R
   All six flushes completed. The service returned to 28 descriptors
   and 14 threads. The test did not simulate resource exhaustion on the
   phone. The ARM64 sub-HAL was tested separately in QEMU for that case.
-  Physical wake gestures after deep sleep still need testing on 296.
+  Physical wake gestures after deep sleep still need testing on AIDL.
 - Two ADPF sessions sharing a thread previously displaced each other's
   retry state. In matched windows the process recorded 38.03 denied
   requests per second on 296, down from 166.83 on 290. The requested
@@ -246,12 +258,11 @@ recorded in `sensors/aidl/provenance.json`; original author/license notices are
 retained. This is an AIDL frontend over compatible legacy sub-HALs, not a claim
 that the proprietary sub-HAL implementation has been rewritten.
 
-The candidate binary builds successfully; offline VINTF/FCM compatibility and
-the exact new executable context check against the existing compiled SELinux
-policy pass. Before enabling it by default, qualify all hardware and Nothing
-gesture sensors, batch/flush, direct channels, wake-up acknowledgments and
-repeated suspend/resume on the phone. A successful compile is not a
-successful hardware migration.
+The candidate passed the binary, offline VINTF/FCM and executable
+context checks with the existing SELinux policy. See the [lab results](#verified-behavior-and-limits)
+for the sensor list, batching, flush and direct channels. Keep AIDL
+opt-in until direct timestamps, gesture sensors, wake-up acknowledgments
+and repeated suspend/resume are qualified on the phone.
 
 ### Wireless Display
 
