@@ -82,7 +82,7 @@ BOARD_BOOTCONFIG := \
     androidboot.memcg=1 \
     androidboot.usbcontroller=a600000.dwc3
 
-# Kernel version: use the signed Goodix195 module bank for 6.18 or build 5.10 from source.
+# Kernel version: use the signed display287 bank with a dedicated recovery driver for 6.18 or build 5.10 from source.
 TARGET_PONG_KERNEL ?= 6.18
 
 TARGET_KERNEL_CLANG_VERSION := r563880c
@@ -103,10 +103,10 @@ TARGET_KERNEL_CONFIG := \
     vendor/debugfs.config
 
 ifeq ($(TARGET_PONG_KERNEL),6.18)
-PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-goodix195
+PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-display287
 KERNEL_PREBUILT_DIR := $(PONG_618_PREBUILT_DIR)
 # R7 banks use the R7 UCSI init and separate early and late module options.
-PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
+PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-display280 device/nothing/Pong-kernel-goodix195 device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
 ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
 ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/Image),)
 $(error Missing 6.18 kernel inputs in $(KERNEL_PREBUILT_DIR))
@@ -133,6 +133,18 @@ BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.optio
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)
 endif
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(addprefix $(KERNEL_PREBUILT_DIR)/modules/,$(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.list.vendor_boot)))
+ifeq ($(KERNEL_PREBUILT_DIR),device/nothing/Pong-kernel-display287)
+# Early recovery and charger keep the proven root module. Android gets the
+# versioned module and its matching vendor_dlkm copy (display-ramdisk/Android.mk).
+PONG_SPLIT_DRM := true
+ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/recovery/msm_drm.ko),)
+$(error Missing recovery display driver in $(KERNEL_PREBUILT_DIR))
+endif
+ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/modules/msm_drm.ko),)
+$(error Missing Android display driver in $(KERNEL_PREBUILT_DIR))
+endif
+BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(patsubst $(KERNEL_PREBUILT_DIR)/modules/msm_drm.ko,$(KERNEL_PREBUILT_DIR)/recovery/msm_drm.ko,$(BOARD_VENDOR_RAMDISK_KERNEL_MODULES))
+endif
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.vendor_boot))
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_BLOCKLIST_FILE := $(KERNEL_PREBUILT_DIR)/modules.blocklist
 BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load.recovery))
