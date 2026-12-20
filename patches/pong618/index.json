@@ -2125,11 +2125,11 @@
         "power-libperfmgr/aidl/SessionTaskMap.cpp": "759edd0eaf541b6602e16490b27f9fd02a332ddb9e6c943df9b0be122b952437",
         "power-libperfmgr/aidl/SupportManager.cpp": "4c51f26c7fe753c36789e624247153b59493e859c38c62f4c73abd99d4d5d626",
         "power-libperfmgr/aidl/SupportManager.h": "dfb423c717399ce29e78ba34e67cc9daf19ba66b37f8d50d6386468ac8343056",
-        "power-libperfmgr/aidl/UclampRetry.h": "61109398baf902721b5a438448c1b7f11c1ce954da00a2bbfebec751a4d217c4",
+        "power-libperfmgr/aidl/UclampRetry.h": "88ab7d1a3b64d5284d8b9ef2f410671e6a46b4485364e3783bc1b6f67e74ccd9",
         "power-libperfmgr/aidl/service.cpp": "d30e219d1ec4c50fce6de82b02e559d2313a8610012493efc5e7d3ce4f3f132a"
       },
       "path": "current/hardware_lineage_interfaces.patch",
-      "sha256": "9f0b0033cae1a0f82b9cca672023765d8ffa15169c27737faa3bfcb70491e270"
+      "sha256": "d477611bb69b33d62b370b3070d23e9ec174e63dc928acce45a3909aef68cdf2"
     },
     "hardware/qcom-caf/bootctrl": {
       "base": "25092672e644459db328b43fd1c7c57cbff65c91",

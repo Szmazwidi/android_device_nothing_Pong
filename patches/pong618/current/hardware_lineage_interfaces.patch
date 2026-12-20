@@ -707,10 +707,10 @@ index 8cc87e27e00942403c6ce422a99c1eb422c15066..54691c48e9155099108c181c26c362d6
      // single thread
 diff --git a/power-libperfmgr/aidl/UclampRetry.h b/power-libperfmgr/aidl/UclampRetry.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ac713988aa9900ef749dc11de364e11453fd27a
+index 0000000000000000000000000000000000000000..4702bc281f78dfdf86a37bfc30e4efc590b9e37e
 --- /dev/null
 +++ b/power-libperfmgr/aidl/UclampRetry.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,112 @@
 +/*
 + * Copyright 2026 Szmazwidi and Codex
 + *
@@ -752,45 +752,70 @@ index 0000000000000000000000000000000000000000..0ac713988aa9900ef749dc11de364e11
 +        // repeated resets after a failure) must reach the scheduler.
 +        if (mEverApplied) return submit(tid, range);
 +        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
-+        const bool same = slot.denials && slot.tid == tid && slot.session == session &&
-+                          slot.min == range.uclampMin && slot.max == range.uclampMax &&
-+                          now >= slot.first && now - slot.first < std::chrono::milliseconds(100);
-+        if (same && slot.denials >= 2) {
-+            ++mCoalesced;
-+            return std::nullopt;
++        // getTaskVoteRange() combines all sessions sharing this thread. When
++        // they alternate, retain the two real denials for each requester.
++        // Never reuse a denial from another session for a new requester.
++        const bool same = slot.used && slot.tid == tid && slot.min == range.uclampMin &&
++                          slot.max == range.uclampMax && now >= slot.first &&
++                          now - slot.first < std::chrono::milliseconds(100);
++        Denials *prior = nullptr;
++        if (same) {
++            for (unsigned i = 0; i < slot.used; ++i) {
++                if (slot.owners[i].session == session) {
++                    prior = &slot.owners[i];
++                    break;
++                }
++            }
++            if (prior && prior->count >= 2) {
++                ++mCoalesced;
++                return std::nullopt;
++            }
 +        }
 +        const int error = submit(tid, range);
 +        if (error == 0) mEverApplied = true;
-+        // A changed vote, including a return to the default, is always sent.
-+        // Observe ESRCH directly on the next real call and retire it as usual.
++        // A changed aggregate, including a reset, always reaches the kernel.
++        // Keep one fixed window. A late owner cannot extend its deadline.
 +        if (error == EPERM && tid > 0 && range.uclampMin >= kUclampMin &&
 +            range.uclampMin <= kUclampMax && range.uclampMax == kUclampMax) {
-+            if (same) {
-+                ++slot.denials;
-+            } else {
-+                slot = {session, tid, range.uclampMin, range.uclampMax, 1, now};
++            if (!same) {
++                slot.tid = tid;
++                slot.min = range.uclampMin;
++                slot.max = range.uclampMax;
++                slot.first = now;
++                slot.used = 0;
++            }
++            if (prior) {
++                ++prior->count;
++            } else if (slot.used < slot.owners.size()) {
++                slot.owners[slot.used++] = {session, 1};
 +            }
 +        } else {
-+            slot.denials = 0;
++            slot.used = 0;
 +        }
 +        return error;
 +    }
 +
 +    void invalidate(int tid) {
 +        auto &slot = mSlots[static_cast<unsigned>(tid) % mSlots.size()];
-+        if (slot.tid == tid) slot.denials = 0;
++        if (slot.tid == tid) slot.used = 0;
 +    }
 +
 +    uint64_t coalesced() const { return mCoalesced; }
 +
 +  private:
-+    struct Entry {
++    struct Denials {
 +        int64_t session;
++        unsigned count;
++    };
++    struct Entry {
 +        int tid;
 +        int min;
 +        int max;
-+        unsigned denials;
++        unsigned used;
 +        Clock::time_point first;
++        // Six users of a single SystemUI thread were observed on Pong.
++        // An untracked owner always submits. No allocations on the vote path.
++        std::array<Denials, 8> owners;
 +    };
 +    std::array<Entry, 64> mSlots{};
 +    uint64_t mCoalesced = 0;
