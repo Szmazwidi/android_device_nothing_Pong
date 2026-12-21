@@ -2042,6 +2042,14 @@
       "path": "current/build_make.patch",
       "sha256": "02c021a8b8e8b0e26608bbedae10ed2dea6b9f2a4dbf3447ae2150b6bceb0236"
     },
+    "external/toybox": {
+      "base": "962f9d0777975da7dd508bbb8db9a09715b1f692",
+      "files_sha256": {
+        "toys/posix/dd.c": "84ef0709d8ae32607887f363dd874ab3beee135c355e21e562f5619ca1ccd1a6"
+      },
+      "path": "current/external_toybox.patch",
+      "sha256": "339bdfe17eb81daab45547c7db88020b257607991f433ebebffde3efc4c30389"
+    },
     "frameworks/av": {
       "base": "ae8bda2e78587e102674a90c4f473c5653c863dd",
       "files_sha256": {

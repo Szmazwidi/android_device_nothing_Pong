@@ -2,7 +2,8 @@
 
 [Szmazwidi](https://github.com/Szmazwidi) and OpenAI Codex co-develop this port. See the [commit-by-commit credits](docs/PONG-AUTHORS.md).
 
-This is the source snapshot for the LineageOS 302 lab configuration.
+This tree starts from the LineageOS 302 lab configuration and includes
+selected changes tested on later builds.
 It requires separately supplied firmware, vendor libraries and a matching
 signed kernel and module set. A clean rebuild of the three public trees
 has not been verified. Earlier DerpFest manifests are historical.
@@ -10,7 +11,7 @@ has not been verified. Earlier DerpFest manifests are historical.
 | Component | Source |
 | --- | --- |
 | Common kernel | [6.18.66](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/c3520594aa3bd0c0ea1bb37a20e61e204aaf222c) |
-| Android display, SDSP, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/a199c04bf8c93020cbd74381d59c3d66219f4c14) |
+| Android display, SDSP, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/f34253d8b26efaa8f4faaa2a9483767e78d106b3) |
 | Recovery and charging display module | [PANEL178](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/d59707796d6d73906b74aeeef8ea75fc7a949e0e) |
 | Android changes and toolchain pin | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
@@ -23,7 +24,7 @@ lists and options. Replace these inputs while retaining the other files.
 
 | Relative path | Input |
 | --- | --- |
-| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/a199c04bf8c93020cbd74381d59c3d66219f4c14/tools/images/pong618/dt/README.md) |
+| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/f34253d8b26efaa8f4faaa2a9483767e78d106b3/tools/images/pong618/dt/README.md) |
 | `modules/msm_drm.ko` | Android display from the current modules revision |
 | `modules/frpc-legacy-sdsp.ko` | Sensor DSP driver from the current modules revision |
 | `recovery/msm_drm.ko` | Original PANEL178 display from the earlier modules revision |
@@ -34,6 +35,19 @@ module separate from the shared recovery and charger path. Preserve the
 two mode-specific empty lists. Missing lists can select the Android driver
 during recovery. The input directory is local to the build. No private key,
 signed device image, or vendor library is provided here.
+
+## Direct reads from verified filesystems
+
+Apply the [Toybox patch](patches/pong618/current/external_toybox.patch)
+in the listed Android project. It page-aligns the direct I/O buffer and
+the ring wrap point for unequal input and output sizes. A 4 KiB direct
+read from framework.jar previously returned EIO when a block spanned
+two pages. The patched applet ran separately on build 311 and returned
+five matching byte ranges, including the failing one. The installed
+system binary remained unchanged. No dm-verity settings were changed.
+
+The linked modules tree also restores the UFS monitor source used by
+the signed driver. Its 30 ms default and mq-deadline policy are unchanged.
 
 ## Sensors on builds 296 and 302
 

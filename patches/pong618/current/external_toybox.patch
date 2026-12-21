@@ -1,0 +1,34 @@
+--- a/toys/posix/dd.c
++++ b/toys/posix/dd.c
+@@ -153,7 +153,8 @@
+     count = ULLONG_MAX, buflen;
+   long long len;
+   struct iovec iov[2];
+-  int opos, olen, ifd = 0, ofd = 1, trunc = O_TRUNC, iflags, oflags, ii;
++  size_t opos, olen;
++  int ifd = 0, ofd = 1, trunc = O_TRUNC, iflags, oflags, ii;
+   unsigned conv = 0, iflag = 0, oflag = 0;
+ 
+   TT.show_xfer = TT.show_records = 1;
+@@ -187,8 +188,19 @@
+ 
+   // If bs set, output blocks match input blocks (passing along short reads).
+   // Else read ibs blocks and write obs, which worst case requires ibs+obs-1.
+-  buf = xmalloc(buflen = ibs+obs*!bs);
+-  if (buflen<ibs || buflen<obs) error_exit("tilt");
++  buflen = ibs+obs*!bs;
++  if (buflen<ibs || buflen<obs || buflen>SIZE_MAX) error_exit("tilt");
++  if ((iflag & _DD_iflag_direct) || (oflag & _DD_oflag_direct)) {
++    long page = sysconf(_SC_PAGESIZE);
++    void *p;
++
++    // Direct I/O needs an aligned buffer. Keep the wrap point aligned too
++    // when the other end uses a different, smaller block size.
++    if (page<1 || buflen>SIZE_MAX-(page-1)) error_exit("tilt");
++    buflen = (buflen+page-1)/page*page;
++    if ((errno = posix_memalign(&p, page, buflen))) perror_exit("memalign");
++    buf = p;
++  } else buf = xmalloc(buflen);
+ 
+   oflags = O_CREAT|O_WRONLY;
+   if (conv & _DD_conv_nocreat) oflags &= ~O_CREAT;

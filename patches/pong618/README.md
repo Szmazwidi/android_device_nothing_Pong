@@ -17,6 +17,7 @@ by commit or under archive/ tags.
 | --- | --- | ---: |
 | [bootable/recovery](current/bootable_recovery.patch) | 1cdebe4061372e9abb5dc738002ad6c707f7c534 | 10 |
 | [build/make](current/build_make.patch) | 90d006387398ae6899145e6531a304500cfa0f70 | 1 |
+| [external/toybox](current/external_toybox.patch) | 962f9d0777975da7dd508bbb8db9a09715b1f692 | 1 |
 | [frameworks/av](current/frameworks_av.patch) | ae8bda2e78587e102674a90c4f473c5653c863dd | 14 |
 | [frameworks/base](current/frameworks_base.patch) | d544295f8ee9eaf83fb3dbc32aee11d496712b9b | 9 |
 | [frameworks/native](current/frameworks_native.patch) | 2366c0f273df2d37a667e96c1c267d3459bf4568 | 4 |
