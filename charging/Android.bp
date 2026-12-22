@@ -16,10 +16,7 @@
 
 cc_defaults {
     name: "nt-charging-control-defaults",
-    srcs: [
-        "service.cpp",
-        "charging-control.cpp",
-    ],
+    srcs: ["service.cpp"],
     shared_libs: [
         "libcutils",
         "libutils",
@@ -38,6 +35,14 @@ cc_binary {
     name: "nt-charging-control",
     init_rc: ["charging-control.rc"],
     defaults: ["nt-charging-control-defaults"],
+    srcs: select(soong_config_variable("pong", "charging_worker"), {
+        true: ["worker/charging-control.cpp"],
+        default: ["charging-control.cpp"],
+    }),
+    local_include_dirs: select(soong_config_variable("pong", "charging_worker"), {
+        true: ["worker"],
+        default: [],
+    }),
     vendor: true,
 }
 
@@ -45,5 +50,6 @@ cc_binary {
     name: "nt-charging-control_recovery",
     init_rc: ["charging-control_recovery.rc"],
     defaults: ["nt-charging-control-defaults"],
+    srcs: ["charging-control.cpp"],
     recovery: true,
 }

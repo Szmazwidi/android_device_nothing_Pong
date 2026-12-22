@@ -85,6 +85,11 @@ BOARD_BOOTCONFIG := \
 # Kernel version: use the signed display287 bank with a dedicated recovery driver for 6.18 or build 5.10 from source.
 TARGET_PONG_KERNEL ?= 6.18
 
+# Only the vendor service has an optional single-worker implementation.
+ifeq ($(TARGET_PONG_KERNEL),6.18)
+$(call soong_config_set_bool,pong,charging_worker,$(PONG_CHARGING_WORKER))
+endif
+
 TARGET_KERNEL_CLANG_VERSION := r563880c
 TARGET_KERNEL_CLANG_PATH := $(abspath .)/prebuilts/clang/host/linux-x86/clang-$(TARGET_KERNEL_CLANG_VERSION)
 

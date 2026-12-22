@@ -4,7 +4,7 @@
 #include <android/binder_process.h>
 #include <log/log.h>
 
-#include "charging-control.h"
+#include <charging-control.h>
 
 int main() {
     auto service_name = string() + IHealth::descriptor + "/default";

@@ -61,6 +61,15 @@ Install exactly one provider. Both use the same SSC and Nothing sub-HALs.
 Keep the [AOSP source inventory](sensors/aidl/provenance.json) and the
 matching [platform patches](patches/pong618/README.md).
 
+## Charging service selection
+
+The default Android service and the recovery service use the original
+charging implementation. On 6.18, `PONG_CHARGING_WORKER=true` selects a
+single polling worker for the Android vendor service. Recovery and the
+5.10 and 5.15 profiles retain the original implementation. The worker
+keeps the existing temperature curves. Physical charging limits still
+need testing on the phone.
+
 ## Verified behavior and limits
 
 - Build 302 booted after an incremental update from 296. All thirteen
