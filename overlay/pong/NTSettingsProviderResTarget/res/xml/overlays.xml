@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2023 The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<overlay>
+    <!-- Keep the device name when SettingsProvider has a localized model format. -->
+    <item target="string/def_device_name_simple" value="Nothing Phone (2)" />
+</overlay>
