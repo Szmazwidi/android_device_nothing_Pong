@@ -70,7 +70,7 @@ static bool readBool(int fd) {
         return false;
     }
 
-    rc = read(fd, &c, sizeof(char));
+    rc = TEMP_FAILURE_RETRY(read(fd, &c, sizeof(char)));
     if (rc != 1) {
         ALOGE("failed to read bool from fd, err: %d", rc);
         return false;
@@ -448,6 +448,9 @@ void SingleTapSensor::activate(bool enable) {
     }
 
     if (!mStopThread && mIsEnabled != enable) {
+        // Goodix retains the last tap. Read once before arming so kernfs
+        // notifications from before this activation cannot trigger a wake.
+        if (enable && mMode == OperationMode::NORMAL) (void)readBool(mPollFd);
         mIsEnabled = enable;
         ++mPollGeneration;
         interruptPoll();
@@ -458,6 +461,10 @@ void SingleTapSensor::activate(bool enable) {
 void SingleTapSensor::setOperationMode(OperationMode mode) {
     std::lock_guard<std::mutex> lock(mRunMutex);
     if (mMode != mode) {
+        // Leaving injection mode also starts a new physical listening interval.
+        if (!mStopThread && mIsEnabled && mode == OperationMode::NORMAL) {
+            (void)readBool(mPollFd);
+        }
         mMode = mode;
         ++mPollGeneration;
         interruptPoll();
