@@ -1,0 +1,34 @@
+diff --git a/extract-files.py b/extract-files.py
+--- a/extract-files.py
++++ b/extract-files.py
+@@ -19,6 +19,7 @@
+ )
+
+ namespace_imports = [
++    'device/nothing/Pong',
+     'hardware/qcom-caf/sm8450',
+     'hardware/qcom-caf/wlan',
+     'vendor/qcom/opensource/commonsys/display',
+@@ -49,6 +50,10 @@
+ }
+
+ blob_fixups: blob_fixups_user_type = {
++    # Structured direct reports need a BOOTTIME origin before stream start.
++    # Only this pinned SSC client uses the adapter. Keep the vendor stub intact.
++    'vendor/lib64/sensors.ssc.so': blob_fixup()
++        .replace_needed('libsns_direct_channel_stub.so', 'libpong_sns_clock.so'),
+     'system_ext/lib64/libwfdcommonutils.so': blob_fixup()
+         .remove_needed('libheif.so'),
+     'system_ext/lib64/libwfdnative.so': blob_fixup()
+diff --git a/proprietary-files.txt b/proprietary-files.txt
+--- a/proprietary-files.txt
++++ b/proprietary-files.txt
+@@ -1856,7 +1856,7 @@
+ vendor/lib64/libsnsdiaglog.so|dbc33d390b8d3501320cdddfaeffe9e7caae72d3
+ vendor/lib64/libssc.so|4ee71ef946c836d01f05bfb314bf5ddc5c2abaef
+ vendor/lib64/libssc_default_listener.so|313d279457f7c6357b6883d6ca450cb4df064357
+-vendor/lib64/sensors.ssc.so|588a51d81f55a6de02532be316788f879ccab58a
++vendor/lib64/sensors.ssc.so|588a51d81f55a6de02532be316788f879ccab58a|de328c8e57df8ab45528734c2bb6e1fe7e7bf3dd
+ vendor/lib64/vendor.qti.hardware.sensorscalibrate@1.0.so|46806c75b15d9d9fea87de744d135f30d6484abc
+
+ # Sensors config

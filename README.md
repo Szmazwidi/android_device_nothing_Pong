@@ -69,6 +69,10 @@ Install exactly one provider. Both use the same SSC and Nothing sub-HALs.
 Keep the [AOSP source inventory](sensors/aidl/provenance.json) and the
 matching [platform patches](patches/pong618/README.md).
 
+The optional [direct-channel clock adapter](sensors/direct-clock/README.md)
+keeps the existing vendor selection by default. It requires a separate
+extraction step and device tests.
+
 ## Charging service selection
 
 The default Android service and the recovery service use the original
