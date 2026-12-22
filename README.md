@@ -19,6 +19,14 @@ has not been verified. Earlier DerpFest manifests are historical.
 ## Display inputs
 
 The default 6.18 path is `device/nothing/Pong-kernel-display287`.
+Set `PONG_618_PREBUILT_DIR` at build time to use a separate, complete
+input directory. Use a separate output directory for each build profile.
+R7 inputs provide both `modules.options.vendor_boot` and
+`modules.options.vendor_dlkm`. Only the original display280, goodix195,
+panel178 and media125 paths use a shared driver. All new R7 directories
+must include the recovery driver and list `msm_drm.ko` exactly once
+in `modules.list.vendor_boot`.
+
 Start with the complete matching Goodix195 layout, including its load
 lists and options. Replace these inputs while retaining the other files.
 

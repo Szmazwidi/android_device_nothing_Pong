@@ -108,17 +108,10 @@ TARGET_KERNEL_CONFIG := \
     vendor/debugfs.config
 
 ifeq ($(TARGET_PONG_KERNEL),6.18)
-PONG_618_PREBUILT_DIR := device/nothing/Pong-kernel-display287
+PONG_618_PREBUILT_DIR ?= device/nothing/Pong-kernel-display287
 KERNEL_PREBUILT_DIR := $(PONG_618_PREBUILT_DIR)
-# R7 banks use the R7 UCSI init and separate early and late module options.
-PONG_618_R7_DIRS := $(PONG_618_PREBUILT_DIR) device/nothing/Pong-kernel-display280 device/nothing/Pong-kernel-goodix195 device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
-ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
 ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/Image),)
 $(error Missing 6.18 kernel inputs in $(KERNEL_PREBUILT_DIR))
-endif
-$(call soong_config_set_bool,pong,r7_ucsi_init,true)
-else
-$(call soong_config_set_bool,pong,r7_ucsi_init,false)
 endif
 TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(KERNEL_PREBUILT_DIR)/Image
@@ -130,23 +123,45 @@ BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(KERNEL_PREBUILT_DIR)/modules/*.ko)
 BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.load))
 # No vendor_dlkm blocklist: the stock vendor_modprobe.sh never sets vendor.all.modules.ready
 # when it holds only comments.
-ifneq ($(filter $(PONG_618_R7_DIRS),$(KERNEL_PREBUILT_DIR)),)
+
+# Detect R7 by its per-partition options, including out-of-tree input sets.
+# A partial set must not silently fall back to the old USB and display setup.
+PONG_618_R7_OPTIONS := $(addprefix $(KERNEL_PREBUILT_DIR)/,modules.options.vendor_boot modules.options.vendor_dlkm)
+ifneq ($(wildcard $(PONG_618_R7_OPTIONS) $(KERNEL_PREBUILT_DIR)/recovery/msm_drm.ko),)
+ifneq ($(words $(wildcard $(PONG_618_R7_OPTIONS))),2)
+$(error Incomplete R7 module options in $(KERNEL_PREBUILT_DIR))
+endif
+$(call soong_config_set_bool,pong,r7_ucsi_init,true)
 BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_dlkm
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options.vendor_boot
+
+# Only the original single-driver R7 configurations share Android's driver.
+PONG_618_SHARED_DRM_DIRS := device/nothing/Pong-kernel-display280 device/nothing/Pong-kernel-goodix195 \
+    device/nothing/Pong-kernel-panel178 device/nothing/Pong-kernel-media125
+ifeq ($(filter $(abspath $(PONG_618_SHARED_DRM_DIRS)),$(abspath $(KERNEL_PREBUILT_DIR))),)
+PONG_SPLIT_DRM := true
+endif
 else
+ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/modules.options),)
+$(error Missing module options in $(KERNEL_PREBUILT_DIR))
+endif
+$(call soong_config_set_bool,pong,r7_ucsi_init,false)
 BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := $(KERNEL_PREBUILT_DIR)/modules.options
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := $(BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE)
 endif
+
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(addprefix $(KERNEL_PREBUILT_DIR)/modules/,$(strip $(shell cat $(KERNEL_PREBUILT_DIR)/modules.list.vendor_boot)))
-ifeq ($(KERNEL_PREBUILT_DIR),device/nothing/Pong-kernel-display287)
+ifeq ($(PONG_SPLIT_DRM),true)
 # Early recovery and charger keep the proven root module. Android gets the
 # versioned module and its matching vendor_dlkm copy (display-ramdisk/Android.mk).
-PONG_SPLIT_DRM := true
 ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/recovery/msm_drm.ko),)
 $(error Missing recovery display driver in $(KERNEL_PREBUILT_DIR))
 endif
 ifeq ($(wildcard $(KERNEL_PREBUILT_DIR)/modules/msm_drm.ko),)
 $(error Missing Android display driver in $(KERNEL_PREBUILT_DIR))
+endif
+ifneq ($(words $(filter $(KERNEL_PREBUILT_DIR)/modules/msm_drm.ko,$(BOARD_VENDOR_RAMDISK_KERNEL_MODULES))),1)
+$(error Expected msm_drm.ko once in $(KERNEL_PREBUILT_DIR)/modules.list.vendor_boot)
 endif
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(patsubst $(KERNEL_PREBUILT_DIR)/modules/msm_drm.ko,$(KERNEL_PREBUILT_DIR)/recovery/msm_drm.ko,$(BOARD_VENDOR_RAMDISK_KERNEL_MODULES))
 endif
