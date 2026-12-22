@@ -32,6 +32,10 @@ namespace {
 constexpr char kFingerState[] = "/sys/devices/platform/goodix_ts.0/fp_state";
 constexpr char kSingleTap[] = "/sys/devices/platform/goodix_ts.0/single_tap";
 
+// Inclusive touch axes from goodix,panel-max-x and goodix,panel-max-y on Pong.
+constexpr unsigned int kSingleTapMaxX = 1080;
+constexpr unsigned int kSingleTapMaxY = 2412;
+
 static void wakePoll(int fd) {
     if (fd < 0) return;
     const char value = '1';
@@ -426,7 +430,7 @@ SingleTapSensor::SingleTapSensor(int32_t sensorHandle, ISensorsEventCallback* ca
     mSensorInfo.type =
             static_cast<SensorType>(static_cast<int32_t>(SensorType::DEVICE_PRIVATE_BASE) + 2);
     mSensorInfo.typeAsString = "org.lineageos.sensor.single_touch";
-    mSensorInfo.maxRange = 2048.0f;
+    mSensorInfo.maxRange = static_cast<float>(kSingleTapMaxY);
     mSensorInfo.resolution = 1.0f;
     mSensorInfo.power = 0;
     mSensorInfo.flags |= SensorFlagBits::WAKE_UP;
@@ -526,11 +530,13 @@ std::vector<Event> SingleTapSensor::readEvents() {
 }
 
 void SingleTapSensor::readCoordinates(float* x, float* y) {
+    // SystemUI treats negative coordinates as a tap without a position.
+    // Leave (0, 0) available for a real tap at the panel origin.
+    *x = -1;
+    *y = -1;
     std::ifstream file(mCoordinatePath);
     if (!file) {
         ALOGW("Unable to read coordinates at path: %s", mCoordinatePath.c_str());
-        *x = 0;
-        *y = 0;
         return;
     }
 
@@ -542,11 +548,12 @@ void SingleTapSensor::readCoordinates(float* x, float* y) {
         if (line.rfind("x:", 0) != 0 && line.rfind("y:", 0) != 0)
             continue;
         const char* start = line.c_str() + 2;
+        const unsigned int axisMax = line[0] == 'x' ? kSingleTapMaxX : kSingleTapMaxY;
         char* end = nullptr;
         errno = 0;
         const unsigned long value = std::strtoul(start, &end, 16);
         if (errno != 0 || end == start || end != line.c_str() + line.size() ||
-            value > 65535 || *start == '-') {
+            value > axisMax || *start == '-') {
             malformed = true;
             break;
         }
@@ -555,8 +562,6 @@ void SingleTapSensor::readCoordinates(float* x, float* y) {
     }
     if (malformed || !haveX || !haveY || file.bad()) {
         ALOGW("Invalid single tap coordinates");
-        *x = 0;
-        *y = 0;
         return;
     }
     *x = static_cast<float>(rawX);
@@ -564,7 +569,7 @@ void SingleTapSensor::readCoordinates(float* x, float* y) {
 }
 
 void SingleTapSensor::fillEventData(Event& event) {
-    float x = 0, y = 0;
+    float x, y;
     readCoordinates(&x, &y);
     event.u.data[0] = x;
     event.u.data[1] = y;
