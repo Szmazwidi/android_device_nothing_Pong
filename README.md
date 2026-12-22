@@ -49,15 +49,17 @@ system binary remained unchanged. No dm-verity settings were changed.
 The linked modules tree also restores the UFS monitor source used by
 the signed driver. Its 30 ms default and mq-deadline policy are unchanged.
 
-## Sensors on builds 296 and 302
+## Sensor service on Android 17
 
-For the Android 17 build on this phone, set `PONG_SENSORS_AIDL := true`
-before inheriting `device/nothing/Pong/device.mk`. On this configuration
-the product selects `android.hardware.sensors-service.nothing-aidl`.
-With the flag unset or false the tree still selects the HIDL 2.1 service.
+The 6.18 product defaults to `android.hardware.sensors-service.nothing-aidl`
+(stable AIDL V3), matching build 311. The 5.10 and 5.15 profiles default
+to Nothing HIDL 2.1. Set `PONG_SENSORS_AIDL := false` for HIDL or
+`PONG_SENSORS_AIDL := true` for AIDL before inheriting
+`device/nothing/Pong/device.mk` to override the default.
+
 Install exactly one provider. Both use the same SSC and Nothing sub-HALs.
-The [AOSP source inventory](sensors/aidl/provenance.json) records the
-stable AIDL V3 front end. Keep the matching [platform patches](patches/pong618/README.md).
+Keep the [AOSP source inventory](sensors/aidl/provenance.json) and the
+matching [platform patches](patches/pong618/README.md).
 
 ## Verified behavior and limits
 
@@ -256,27 +258,23 @@ one provider refresh per boot. No additional SELinux allow rule is required.
 This is recovery of startup enumeration; it does not replace camera-driver
 power-management fixes or qualify every camera mode.
 
-### Sensors AIDL candidate
+### Sensor service selection
 
-`PONG_SENSORS_AIDL=true` selects `android.hardware.sensors-service.nothing-aidl`.
-The default remains the tested Nothing HIDL service until the AIDL candidate has
-passed hardware qualification. Only one standard ISensors/default provider is
-selected. Both paths retain `sensors.ssc.so` and `sensors.nothing.so` from
-`configs/hals.conf`.
+The [product selection](#sensor-service-on-android-17) installs one
+`ISensors/default` provider. Both services load `sensors.ssc.so` and
+`sensors.nothing.so` as listed in `configs/hals.conf`.
 
-The candidate uses the AOSP stable AIDL 3 frontend with the existing Nothing
-HalProxy and event callback. This preserves the pickup-gesture normalization
-and scalar-event filter that would be lost by blindly selecting the generic
-AOSP service. Imported AOSP files, exact revision and per-file hashes are
-recorded in `sensors/aidl/provenance.json`; original author/license notices are
-retained. This is an AIDL frontend over compatible legacy sub-HALs, not a claim
-that the proprietary sub-HAL implementation has been rewritten.
+The AOSP AIDL V3 frontend uses the existing Nothing HalProxy and event
+callback for pickup-gesture normalization and scalar-event filtering.
+It retains the proprietary SSC sub-HAL. The imported AOSP files,
+revision, local adaptation and file hashes are recorded in
+`sensors/aidl/provenance.json`. Original author and license notices remain.
 
-The candidate passed the binary, offline VINTF/FCM and executable
+The AIDL service passed the binary, offline VINTF/FCM and executable
 context checks with the existing SELinux policy. See the [lab results](#verified-behavior-and-limits)
-for the sensor list, batching, flush and direct channels. Keep AIDL
-opt-in until direct timestamps, gesture sensors, wake-up acknowledgments
-and repeated suspend/resume are qualified on the phone.
+for the sensor list, batching, flush and direct channels. Check direct
+channel timing, gestures, wake-up acknowledgments and repeated suspend
+and resume on each candidate image.
 
 ### Wireless Display
 

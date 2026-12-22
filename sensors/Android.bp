@@ -70,7 +70,7 @@ cc_library_shared {
 }
 
 // AOSP AIDL frontend with the existing Nothing pickup metadata/event behavior.
-// Kept opt-in until device event, wake-lock and suspend qualification completes.
+// device.mk selects this service by default on 6.18 and HIDL on 5.10 and 5.15.
 cc_binary {
     name: "android.hardware.sensors-service.nothing-aidl",
     vendor: true,

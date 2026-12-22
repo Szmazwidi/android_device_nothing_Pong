@@ -413,9 +413,8 @@ PRODUCT_PACKAGES += \
     libvndfwk_detect_jni.qti_vendor # Needed by CNE app
 
 # Sensors
-# Stable AIDL frontend is preferred; keep this candidate opt-in until hardware
-# qualification, without installing two competing ISensors/default services.
-PONG_SENSORS_AIDL ?= false
+# Match the 6.18 product tested on Pong. A build may still select HIDL explicitly.
+PONG_SENSORS_AIDL ?= $(if $(filter 6.18,$(TARGET_PONG_KERNEL)),true,false)
 ifeq ($(PONG_SENSORS_AIDL),true)
 PRODUCT_PACKAGES += android.hardware.sensors-service.nothing-aidl
 else
