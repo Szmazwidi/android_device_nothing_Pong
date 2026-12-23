@@ -59,6 +59,31 @@ identical pixels and gain maps in 300 comparisons. Android BitmapFactory
 and ImageDecoder use Skia to extract gain maps. Display composition
 and panel luminance require separate hardware measurements.
 
+## Optional gain map copy fix
+
+The [software bitmap copy patch](optional/frameworks_base_gainmap.patch)
+applies to `frameworks/base` at
+`d544295f8ee9eaf83fb3dbc32aee11d496712b9b`. Apply the current framework
+patch first. Check this optional patch with `git apply --check` in the
+same project before applying it. Build `libhwui` and run
+`atest FrameworksCoreTests:android.graphics.BitmapTest#testCopyPreservesGainmapFormat`
+on the resulting system. The set in `index.json` remains unchanged.
+
+The destination config passed to Bitmap.copy describes the base image.
+A single channel gain map stores values in alpha. Treating it as an RGBA
+map makes Skia sample zero RGB values. Use the source layer's own color
+type for the independent software copy. Retain the AOSP Apache-2.0
+notices and Sally Qi's original gain map support in
+`de6041b9a5b983307faeea7efbed1a5b81eddc32`.
+
+On build 311 the original API lost gain values in 24 of 30 JPEG and
+24 of 30 PNG round trips after copying to ARGB_8888. Copying the layer
+separately with the public API restored all samples. The Android ARM64
+library was rebuilt locally and the new test compiled. In QEMU the
+selected copy calls and CPU Skia matched all 375 reference frames with
+the change. Hardware qualification of the patched framework and panel
+measurements are pending.
+
 ## Compiler and CameraX
 
 For the Android 17 manifest with platform/prebuilts/r8, use

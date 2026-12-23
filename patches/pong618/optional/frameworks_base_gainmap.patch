@@ -1,0 +1,60 @@
+diff --git a/core/tests/coretests/src/android/graphics/BitmapTest.java b/core/tests/coretests/src/android/graphics/BitmapTest.java
+index 61c3d7813e889cca798780baec216792a70ba3c5..0a2399d15d34eefd49357ff0d4b3a0993785430b 100644
+--- a/core/tests/coretests/src/android/graphics/BitmapTest.java
++++ b/core/tests/coretests/src/android/graphics/BitmapTest.java
+@@ -281,6 +281,40 @@ public class BitmapTest {
+         assertEquals(ColorSpace.get(ColorSpace.Named.DISPLAY_P3), hardwareBitmap.getColorSpace());
+     }
+
++    @Test
++    public void testCopyPreservesGainmapFormat() {
++        for (Bitmap.Config mapConfig : new Bitmap.Config[] {
++                Bitmap.Config.ALPHA_8, Bitmap.Config.ARGB_8888}) {
++            for (Bitmap.Config dstConfig : new Bitmap.Config[] {
++                    Bitmap.Config.ARGB_8888, Bitmap.Config.RGB_565, Bitmap.Config.RGBA_F16,
++                    Bitmap.Config.RGBA_1010102, Bitmap.Config.ALPHA_8}) {
++                for (boolean mutable : new boolean[] {false, true}) {
++                    Bitmap base = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
++                    Bitmap map = Bitmap.createBitmap(2, 2, mapConfig);
++                    int value = mapConfig == Bitmap.Config.ALPHA_8 ? 0x55000000 : 0xff0c60ef;
++                    map.eraseColor(value);
++                    Gainmap gainmap = new Gainmap(map);
++                    gainmap.setRatioMax(8f, 8f, 8f);
++                    base.setGainmap(gainmap);
++
++                    Bitmap copy = base.copy(dstConfig, mutable);
++                    assertEquals(dstConfig, copy.getConfig());
++                    assertEquals(mutable, copy.isMutable());
++                    assertTrue(copy.hasGainmap());
++                    assertEquals(8f, copy.getGainmap().getRatioMax()[0], 0f);
++                    Bitmap copiedMap = copy.getGainmap().getGainmapContents();
++                    assertEquals(mapConfig, copiedMap.getConfig());
++                    assertEquals(2, copiedMap.getWidth());
++                    assertEquals(2, copiedMap.getHeight());
++                    assertTrue(map.sameAs(copiedMap));
++
++                    map.eraseColor(0);
++                    assertEquals(value, copiedMap.getPixel(1, 1));
++                }
++            }
++        }
++    }
++
+     @Test
+     public void testCopyWithDirectByteBuffer() {
+         // Initialize Bitmap
+diff --git a/libs/hwui/jni/Bitmap.cpp b/libs/hwui/jni/Bitmap.cpp
+index e01c42fadf7f2c7075b16878cb6a81cb56d0eacc..3a8b10c7a9b0a9b7f116b009540826067b3606c3 100644
+--- a/libs/hwui/jni/Bitmap.cpp
++++ b/libs/hwui/jni/Bitmap.cpp
+@@ -478,7 +478,9 @@ static jobject Bitmap_copy(JNIEnv* env, jobject, jlong srcHandle, jint dstConfig
+         const SkBitmap skSrcBitmap = original.gainmap()->bitmap->getSkBitmap();
+         SkBitmap skDestBitmap;
+         HeapAllocator destAllocator;
+-        if (!bitmapCopyTo(&skDestBitmap, dstCT, skSrcBitmap, &destAllocator)) {
++        // The base bitmap and its gainmap can use different channels. An ALPHA_8
++        // gainmap copied as RGBA would be sampled as black RGB instead of alpha.
++        if (!bitmapCopyTo(&skDestBitmap, skSrcBitmap.colorType(), skSrcBitmap, &destAllocator)) {
+             return NULL;
+         }
+         gainmap->bitmap = sk_sp<Bitmap>(destAllocator.getStorageObjAndReset());
