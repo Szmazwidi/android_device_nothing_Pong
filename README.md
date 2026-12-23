@@ -11,10 +11,47 @@ has not been verified. Earlier DerpFest manifests are historical.
 | Component | Source |
 | --- | --- |
 | Common kernel | [6.18.66](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-6.18/tree/c3520594aa3bd0c0ea1bb37a20e61e204aaf222c) |
-| Android display, SDSP, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/f34253d8b26efaa8f4faaa2a9483767e78d106b3) |
+| Android display, SDSP, radio, Goodix and device trees | [modules](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/02a9c3d081a162a2ba6d00bdd3bd68db448ee5ed) |
 | Recovery and charging display module | [PANEL178](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/d59707796d6d73906b74aeeef8ea75fc7a949e0e) |
 | Android changes and toolchain pin | [patch list and base revisions](patches/pong618/README.md) |
 | Older variants and alternatives | [archive](patches/pong618/archive) |
+
+## Check the selected source files
+
+Use the modules revision above for the 310 Android display driver and
+the newer Goodix SPI aliases. The display source matches build 311.
+The Goodix alias change matches the later module in 326. Keep the
+PANEL178 checkout separate for recovery and charging. The previous
+[module reference](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/tree/f34253d8b26efaa8f4faaa2a9483767e78d106b3)
+predates the DSI and SPI changes. The device tree recipe is unchanged.
+
+Run the [read-only checker](tools/check-source-set.py) in this device
+checkout. Provide the paths to the source trees. Each group can be
+checked separately.
+
+```sh
+python3 tools/check-source-set.py --modules "$MODULES" --recovery "$PANEL178"
+python3 tools/check-source-set.py --android "$ANDROID_BUILD_TOP"
+```
+
+The first command compares 353 Android module inputs and 338 recovery
+inputs. For the optional first-frame trial in 314 and 326, follow the
+[modules instructions](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/02a9c3d081a162a2ba6d00bdd3bd68db448ee5ed/README.md)
+and add `--first-tx` after applying the change. The trial has host
+coverage only. The owner observed a brief display flash on 311.
+
+The second command checks the five optional patch files and the six
+HDR source and test files in the [reference set](docs/source-set-61866.json).
+By default it expects the original HDR files. After applying any of the
+[optional patches](patches/pong618/README.md), pass their names, for
+example `--hdr hwui skia ultrahdr` for all three. Apply the full Skia
+series in order. Other build changes, such as the independent Skia
+Android.bp adjustment, are outside this check.
+
+The combined ARM64 build reproduced both shared libraries and the
+Ultra HDR test executable from the separate builds byte for byte.
+These comparisons cover selected inputs and outputs. A full ROM
+rebuild and hardware testing of the combined changes are pending.
 
 ## Display inputs
 
@@ -32,7 +69,7 @@ lists and options. Replace these inputs while retaining the other files.
 
 | Relative path | Input |
 | --- | --- |
-| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/f34253d8b26efaa8f4faaa2a9483767e78d106b3/tools/images/pong618/dt/README.md) |
+| `dtb/pong.dtb` and `dtbo.img` | [Reproducible device trees](https://github.com/Szmazwidi/android_kernel_nothing_sm8475-modules-6.18/blob/02a9c3d081a162a2ba6d00bdd3bd68db448ee5ed/tools/images/pong618/dt/README.md) |
 | `modules/msm_drm.ko` | Android display from the current modules revision |
 | `modules/frpc-legacy-sdsp.ko` | Sensor DSP driver from the current modules revision |
 | `recovery/msm_drm.ko` | Original PANEL178 display from the earlier modules revision |

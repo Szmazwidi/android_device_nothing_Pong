@@ -1,0 +1,74 @@
+{
+  "android": {
+    "hwui": {
+      "original": {
+        "core/tests/coretests/src/android/graphics/BitmapTest.java": "80653f93c7147aad346bd849cb662afe16dee42b5efeae07e90252836504b654",
+        "libs/hwui/jni/Bitmap.cpp": "9d3128ac199faac692b4b589098d5462074ed2555c9786737233fecbec2fbfa6"
+      },
+      "patched": {
+        "core/tests/coretests/src/android/graphics/BitmapTest.java": "c4b125a6e88a54473bb663c55ddf3c05619f2ed6fef620c33fec2a1d722e288b",
+        "libs/hwui/jni/Bitmap.cpp": "8f6827f531c078886ba2f95e91854ab586c31b43b817ebd2ad15fddc2f53c3cf"
+      },
+      "patches": {
+        "patches/pong618/optional/frameworks_base_gainmap.patch": "d83cfee81d10e3ccd309bbbabf754e39b4cef44bfa1a6d0c5f9d1c72d7ba04b3"
+      },
+      "path": "frameworks/base",
+      "revision": "d544295f8ee9eaf83fb3dbc32aee11d496712b9b"
+    },
+    "skia": {
+      "original": {
+        "src/core/SkPixmap.cpp": "b0c43ce9330decfc9044cba56bde7b949ce46da0ec7a265035e0566c54ad89e6",
+        "tests/BitmapGetColorTest.cpp": "513642199e8060b90b2fabfaaa79551505d419833a3f8ef47e87d8862238b4d8"
+      },
+      "patched": {
+        "src/core/SkPixmap.cpp": "df7236dcd0a6e03a257d89c10cff631e998d185b6be4479bcfb368f5ff1eafd9",
+        "tests/BitmapGetColorTest.cpp": "cd5a943a9d42802561658bfb44c827910825f037c106feb62cf2f73e163134ef"
+      },
+      "patches": {
+        "patches/pong618/optional/skia/01-getcolor.patch": "139c68af937223ebe1ab8d38a581203e5caf8650fabad320bf28c826c82735f2",
+        "patches/pong618/optional/skia/02-getcolor4f.patch": "84989eec92649c292936e25c5b93096824f877bde06cc7bfae8e653c07f430a7",
+        "patches/pong618/optional/skia/03-10x6-premul.patch": "1372477f62aceb3554a44c6d8b1ab612ad90ddd92d3d71de296aa4e442fb2c6d"
+      },
+      "path": "external/skia",
+      "revision": "508606366e71a3daa933a4e08bc49b84e387ec18"
+    },
+    "ultrahdr": {
+      "original": {
+        "lib/src/jpegr.cpp": "f769117ad46489ac564040c1599879b95a483785f847d0f48de0c4a726b0cb44",
+        "tests/jpegr_test.cpp": "8dfe7fcce34f36b87439765bf8c16318f09cfa109d950fd39255bf44e121acea"
+      },
+      "patched": {
+        "lib/src/jpegr.cpp": "a9acc877a8e4a5ee1871ac84f5240c2f21ed907fc3773dcce4fcb0169f47c625",
+        "tests/jpegr_test.cpp": "e21133bc6786ec5abdddc3b44260c7949e4df4dc7a16ebcf9801e04d5f98d368"
+      },
+      "patches": {
+        "patches/pong618/optional/external_libultrahdr.patch": "b95cf103a40413238786fffb6114096ea320267612e8c5bb1073b24b4f2c2751"
+      },
+      "path": "external/libultrahdr",
+      "revision": "4a5906659019f5b73b211759d0bfca0375fc6300"
+    }
+  },
+  "display_index_sha256": "760ef801a0bd9cd28e7bf9d697c56e124a0130df027e28af7932fd7473ba4001",
+  "goodix": {
+    "input381/BUILD.bazel": "11a2ce8b14c3e73c62f9fde0369bd1a080b13958ccacae70c677f7dd69fbbb3d",
+    "input381/input381/Kconfig": "673b1921bc0f59b014a19d39b22d5ff2cae0a87d3839d25f83440f5fa3e3102b",
+    "input381/input381/defconfig": "b3a76690ee45c46cc230a47f8ca675e8a85f0202fdc3f1b15b5ce918f1cc9ae7",
+    "input381/input381/goodix/goodix_brl_fwupdate.c": "484c1f8ea254829b54b01fae24f249d128af23319de365e449cf7c83a1b547b6",
+    "input381/input381/goodix/goodix_brl_hw.c": "4b67c1ae2e8e6055ca84a1dade440b024afc54259dc07adaeaec3de83411d5df",
+    "input381/input381/goodix/goodix_brl_i2c.c": "a8eea010113aa18cfa81740de309c336885608519f779ca9770bfa6121f1158b",
+    "input381/input381/goodix/goodix_brl_spi.c": "938c9d2df6489a754b58471c3827d7e7931f231d7d3066add39fc04de0ee7dcb",
+    "input381/input381/goodix/goodix_cfg_bin.c": "52a0567d47d2a9e0ab176809c546fee605677a63a18e57fa705af19da5ca1150",
+    "input381/input381/goodix/goodix_replay.c": "0dc016e308d73932e13e6d03f6bedbde8949613a817d6d167589c9448dcda6cd",
+    "input381/input381/goodix/goodix_replay_type.h": "46682e55c168702e4d2eebcb7ae4ec7ac561be9adfd15d4bd5965dda841a9f64",
+    "input381/input381/goodix/goodix_ts_core.c": "fed51fec815b07c46c1d2c3f87bbbc6fb45aacdeb6c5d0e0be2a00982f250791",
+    "input381/input381/goodix/goodix_ts_core.h": "aab5d3207a47164f49b95a6b351942d479495d407b65668306cd563a42e89ee4",
+    "input381/input381/goodix/goodix_ts_gesture.c": "25bb37c9071372487db0ad9897b6cf6194d730c1914cda53781b56c13c64e429",
+    "input381/input381/goodix/goodix_ts_inspect.c": "e2814b93282fb825e32596252ab6bcb2963b1936f8c1410cca3dc2b22138f55a",
+    "input381/input381/goodix/goodix_ts_tools.c": "525ea350dac976924dd4480345b1b50c91fe7fa3891ed8fe8dbe98848e09626a",
+    "input381/input381/goodix/goodix_ts_utils.c": "a7fff1416da07b58d7c2d4f5ade5dbd27b44e88932c91f6956b091013b5a7362"
+  },
+  "kernel": "c3520594aa3bd0c0ea1bb37a20e61e204aaf222c",
+  "modules": "02a9c3d081a162a2ba6d00bdd3bd68db448ee5ed",
+  "recovery_source": "d59707796d6d73906b74aeeef8ea75fc7a949e0e",
+  "scope": "Reference for selected source files only. The Android modules tree includes the Goodix SPI aliases. The recovery tree is separate. The three Android HDR changes are optional and independent."
+}
