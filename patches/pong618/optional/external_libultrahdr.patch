@@ -1,0 +1,35 @@
+diff --git a/lib/src/jpegr.cpp b/lib/src/jpegr.cpp
+index 8ce700fbff594586a509acfdcfb058aa09a85ade..7785ad5fe769ed3d56323fdefc0b682148808286 100644
+--- a/lib/src/jpegr.cpp
++++ b/lib/src/jpegr.cpp
+@@ -1441,4 +1441,6 @@ uhdr_error_info_t JpegR::decodeJPEGR(uhdr_compressed_image_t* uhdr_compressed_im
+       IccHelper::readIccColorGamut(jpeg_dec_obj_sdr.getICCPtr(), jpeg_dec_obj_sdr.getICCSize());
+   if (output_ct == UHDR_CT_SRGB) {
++    // The JPEG decoder does not know the requested output transfer.
++    sdr_intent.ct = output_ct;
+     UHDR_ERR_CHECK(copy_raw_image(&sdr_intent, dest));
+     return g_no_error;
+diff --git a/tests/jpegr_test.cpp b/tests/jpegr_test.cpp
+index 2cf5265ae2f31ff394ded63fb76bb612ae449247..36bd1d869f5c1df370c7c974889affaa0a95073e 100644
+--- a/tests/jpegr_test.cpp
++++ b/tests/jpegr_test.cpp
+@@ -378,4 +378,19 @@ void decodeJpegRImg(jr_compressed_ptr img, [[maybe_unused]] const char* outFileN
+     ASSERT_EQ(0, memcmp(testData, refData, length));
+   }
++
++  // Request the SDR rendition of the same stream and check the returned descriptor.
++  uhdr_reset_decoder(obj);
++  status = uhdr_dec_set_image(obj, &uhdr_image);
++  ASSERT_EQ(UHDR_CODEC_OK, status.error_code) << status.detail;
++  status = uhdr_dec_set_out_img_format(obj, UHDR_IMG_FMT_32bppRGBA8888);
++  ASSERT_EQ(UHDR_CODEC_OK, status.error_code) << status.detail;
++  status = uhdr_dec_set_out_color_transfer(obj, UHDR_CT_SRGB);
++  ASSERT_EQ(UHDR_CODEC_OK, status.error_code) << status.detail;
++  status = uhdr_decode(obj);
++  ASSERT_EQ(UHDR_CODEC_OK, status.error_code) << status.detail;
++  raw_image = uhdr_get_decoded_image(obj);
++  ASSERT_NE(nullptr, raw_image);
++  EXPECT_EQ(UHDR_IMG_FMT_32bppRGBA8888, raw_image->fmt);
++  EXPECT_EQ(UHDR_CT_SRGB, raw_image->ct);
+   uhdr_release_decoder(obj);
+ }

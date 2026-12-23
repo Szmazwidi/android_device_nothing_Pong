@@ -36,6 +36,29 @@ by commit or under archive/ tags.
 | [vendor/nothing/Pong](current/vendor_nothing_Pong-metadata.patch) | a3ad1dc26bdba7438b7251678e4fd2e26214b50c | 3 |
 | [vendor/qcom/opensource/healthd-ext](current/vendor_qcom_opensource_healthd-ext.patch) | 9bdd090e6b5797d339e96b060c03412f36993554 | 1 |
 
+## Optional Ultra HDR correction
+
+The [sRGB output patch](optional/external_libultrahdr.patch) applies to
+`external/libultrahdr` at `4a5906659019f5b73b211759d0bfca0375fc6300`.
+Use `git apply --check` there before applying it. Build the Android
+`libultrahdr` and `ultrahdr_unit_test` targets together. This patch is
+separate from the default set in `index.json`.
+
+A native JPEG/R decode requested as RGBA8888 with sRGB transfer can
+return the expected pixels with an unspecified transfer. Preserve the
+requested transfer when copying the SDR rendition. The local change
+extends the existing encode/decode tests to check the descriptor.
+The original Apache-2.0 notices and gain map license remain in effect.
+Harish Mahendrakar imported Google libultrahdr revision
+`d52a0d13814ca399fc8a07e23de1d2c63f0e8404` into the Android base.
+
+In ARM64 QEMU the original library matched the binary in build 311.
+All 36 added assertions reproduced the missing tag before the change.
+All 101 selected CPU tests passed after it. The shared library returned
+identical pixels and gain maps in 300 comparisons. Android BitmapFactory
+and ImageDecoder use Skia to extract gain maps. Display composition
+and panel luminance require separate hardware measurements.
+
 ## Compiler and CameraX
 
 For the Android 17 manifest with platform/prebuilts/r8, use
