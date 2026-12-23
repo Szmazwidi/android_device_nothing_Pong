@@ -1,0 +1,81 @@
+{
+  "base": "508606366e71a3daa933a4e08bc49b84e387ec18",
+  "copyright": "Copyright 2015 Google Inc.",
+  "license": "BSD-3-Clause",
+  "local_authorship": "Pong contributors, see the integration commit for authorship of the local test and adaptation.",
+  "local_scope": "SkPixmap.h promises unpremultiplied output from both accessors. Use the existing SkPMColor4f::unpremul for the two 10x6 paths. Preserve packed opaque and straight integer conversion. No changes to readPixels.",
+  "local_tree": "0edb6f7618d4df1b98901b4cbd2144fd52391c98",
+  "original_commits": [
+    {
+      "commit": {
+        "author": {
+          "date": "2026-04-28T17:22:35Z",
+          "email": "nicolettep@google.com",
+          "name": "Nicolette Prevost"
+        },
+        "committer": {
+          "date": "2026-04-30T17:56:35Z",
+          "email": "skcq-be@skia-corp.google.com.iam.gserviceaccount.com",
+          "name": "skcq-be@skia-corp.google.com.iam.gserviceaccount.com"
+        },
+        "message": "Fix some SkPixmap logic\n\n* Correct some calls into SkColorSetARGB which used incorrect argument order\n\n* Fix some color channel decoding + calculation logic\n\nBug: b/506959794\nChange-Id: Ib87b7fde1e849d3381421465ebf473cb290fbf71\nReviewed-on: https://skia-review.googlesource.com/c/skia/+/1220956\nAuto-Submit: Nicolette Prevost <nicolettep@google.com>\nCommit-Queue: Robert Phillips <robertphillips@google.com>\nReviewed-by: Robert Phillips <robertphillips@google.com>",
+        "tree": "69831881bae3dfe3d56f7d7f81f2dacb7a3b01c1"
+      },
+      "html_url": "https://github.com/google/skia/commit/306827161636ecd9fe6bb60eb113e67dc1a67cc5",
+      "parent": "8317649d9c07cbdbd2cff440404aa7fe7ddd089d",
+      "sha": "306827161636ecd9fe6bb60eb113e67dc1a67cc5"
+    },
+    {
+      "commit": {
+        "author": {
+          "date": "2026-11-17T18:42:36Z",
+          "email": "ccameron@google.com",
+          "name": "Christopher Cameron"
+        },
+        "committer": {
+          "date": "2026-11-17T19:55:40Z",
+          "email": "skcq-be@skia-corp.google.com.iam.gserviceaccount.com",
+          "name": "skcq-be@skia-corp.google.com.iam.gserviceaccount.com"
+        },
+        "message": "Add kBGR_888x_SkColorType\n\nThis is motivated by the need to accurately map RGBX and BGRX video\nframes in media in Skia. At present, they are treated as unpremul, which\nis sort of iffy.\n\nThe rest of the patch description is generated.\n\nkBGR_888x_SkColorType is to kBGRA_8888_SkColorType what\nkRGB_888x_SkColorType is to kRGBA_8888_SkColorType: the memory layout is\nidentical, but the 4th byte is ignored and alpha is always 1. It is\nappended at the end of SkColorType to avoid changing existing values.\n\nSupport added for:\n- CPU: SkImageInfo/SkPixmap helpers, raster pipeline load/store/gather,\n  blitter dithering, SkConvertPixels, mipmaps.\n- Encoders: PNG (libpng and Rust) and JPEG (libjpeg-turbo and Rust).\n  WebP uses its existing convert-to-RGBA fallback.\n- Ganesh: new GrColorType::kBGR_888x, supported on GL (RGBA8 and BGRA8\n  formats), Vulkan, Metal and D3D (B8G8R8A8), and Mock.\n- Graphite: preferred formats, compatibility, and transfer functions.\n  TextureFormat::kBGR8 now has kBGR_888x as its base color type (it was\n  kRGB_888x with an R/B swap).\n- Tools: dm \"bgrx\" raster sink, \"bgr888x\" GPU color option,\n  HashAndEncode, ToolUtils names.\n\nIncidental fixes found along the way:\n- The HQ mipmap downsampler refused to build mipmaps for kRGB_888x (and\n  the 101010x types); they now use the 8888/1010102 filters.\n- Vulkan used kBGRA_8888 as the transfer type for kRGB_888x surfaces\n  backed by B8G8R8A8, so readbacks could leak the ignored byte as alpha.\n  It now uses kBGR_888x.\n- SkPixmap::getColor4f() swapped R and B for kRGBA_1010102.\n- ImageTest and SurfaceTest loops skipped the last SkColorType.\n\nChange-Id: Ie4a8737b00852c8db9b03f52342ee1b89118f768\nReviewed-on: https://skia-review.googlesource.com/c/skia/+/1425236\nCommit-Queue: Christopher Cameron <ccameron@google.com>\nReviewed-by: Michael Ludwig <michaelludwig@google.com>",
+        "tree": "eb5a53979685617aca781d77386e88b66466c5cc"
+      },
+      "html_url": "https://github.com/google/skia/commit/50337a6a8f51e6cce9116a275b6db4812e451696",
+      "parent": "56d35df3f17413444e593a1b851907b3dc2fcf31",
+      "sha": "50337a6a8f51e6cce9116a275b6db4812e451696"
+    }
+  ],
+  "patches": [
+    {
+      "file": "01-getcolor.patch",
+      "sha256": "139c68af937223ebe1ab8d38a581203e5caf8650fabad320bf28c826c82735f2"
+    },
+    {
+      "file": "02-getcolor4f.patch",
+      "sha256": "84989eec92649c292936e25c5b93096824f877bde06cc7bfae8e653c07f430a7"
+    },
+    {
+      "file": "03-10x6-premul.patch",
+      "sha256": "1372477f62aceb3554a44c6d8b1ab612ad90ddd92d3d71de296aa4e442fb2c6d"
+    }
+  ],
+  "selection": "First patch is the complete SkPixmap.cpp change, byte-exact upstream result. Second patch imports only the getColor4f block, with hunk position adjusted. No BGR format additions. Vendor setting stays separate.",
+  "source": "google/skia",
+  "source_path": "src/core/SkPixmap.cpp",
+  "upstream_blobs": {
+    "both": {
+      "blob": "2bf044c1d910ba45d6e5e36fd343ccab3edeb7f4",
+      "parent": "5adc13705fbc1e98a5625362fbced4ec0e685132",
+      "patch": "84989eec92649c292936e25c5b93096824f877bde06cc7bfae8e653c07f430a7",
+      "sha256": "cefef9143bd6899e41d1dbb73cbb68548f2926020fd1666df184c59ded8fc1df",
+      "tree": "3e6e2dfbe990e8b778e4e6e1750f9519c40dbc1f"
+    },
+    "integer": {
+      "blob": "e580525e4b1f65cdd92fa09202ac4f98fe4c8f60",
+      "parent": "c3d037ef5c55c927bb3398c80f25a28302ae935f",
+      "patch": "139c68af937223ebe1ab8d38a581203e5caf8650fabad320bf28c826c82735f2",
+      "sha256": "19496dafd411e36017303a432271df90dbb8690ea89a7e8c6b54ccf031db23da",
+      "tree": "5adc13705fbc1e98a5625362fbced4ec0e685132"
+    }
+  }
+}

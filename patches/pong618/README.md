@@ -84,6 +84,38 @@ selected copy calls and CPU Skia matched all 375 reference frames with
 the change. Hardware qualification of the patched framework and panel
 measurements are pending.
 
+## Optional Skia pixel accessors
+
+For Android external/skia at 508606366e71a3daa933a4e08bc49b84e387ec18,
+use these patches in order. The existing libskia_skcms build change in
+the manifest is independent. Check and apply each file with Git in
+external/skia before moving on to the next. To undo, reverse that order.
+
+1. [Integer channels](optional/skia/01-getcolor.patch) by Nicolette Prevost.
+   The resulting SkPixmap.cpp matches
+   [Skia 30682716](https://github.com/google/skia/commit/306827161636ecd9fe6bb60eb113e67dc1a67cc5).
+2. [Float channels](optional/skia/02-getcolor4f.patch) by Christopher Cameron.
+   Only the getColor4f hunk from
+   [Skia 50337a6a](https://github.com/google/skia/commit/50337a6a8f51e6cce9116a275b6db4812e451696)
+   is needed. It fixes RGBA_1010102 while keeping BGRA in its original order.
+3. [Premultiplied RGBA_10x6 and a CPU test](optional/skia/03-10x6-premul.patch)
+   are local to Pong. Undo premultiplication before quantizing the channels.
+   Run the Skia CPU test GetColorPackedChannels and the existing GetColor test.
+
+The [source record](optional/skia/SOURCES.json) preserves both upstream
+messages and authors. Keep the [Skia license](optional/skia/LICENSE) with
+redistributions. The [standalone regression](optional/skia/channels.cpp)
+uses the same include root and static Skia build as HWUI. Build it as a
+CPU executable with a matching Skia configuration. A successful run ends
+with the line _PIXEL_ERRORS 0_.
+
+The ARM64 CPU run covered 45,824 pixels in nine layouts, including alpha
+and padding controls. The 27 original Skia CPU tests and the added test
+passed. Each variant keeps Android readPixels results stable. Rebuild
+consumers of the static library when integrating. The host checks cover
+the libhwui build and CPU behavior. Physical display testing is pending.
+The default Android patch sets stay unchanged.
+
 ## Compiler and CameraX
 
 For the Android 17 manifest with platform/prebuilts/r8, use

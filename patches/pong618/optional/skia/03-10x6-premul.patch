@@ -1,0 +1,70 @@
+diff --git a/src/core/SkPixmap.cpp b/src/core/SkPixmap.cpp
+index 2bf044c1d910ba45d6e5e36fd343ccab3edeb7f4..5e296633474903eea0b7a36d209cc9469fcd449a 100644
+--- a/src/core/SkPixmap.cpp
++++ b/src/core/SkPixmap.cpp
+@@ -328,6 +328,10 @@ SkColor SkPixmap::getColor(int x, int y) const {
+         }
+         case kRGBA_10x6_SkColorType: {
+             uint64_t value = *this->addr64(x, y);
++            if (needsUnpremul && (value >> 54) != 0x3ff) {
++                // Undo premultiplication before quantizing the ten-bit channels.
++                return this->getColor4f(x, y).toSkColor();
++            }
+             return SkColorSetARGB(((value >> 54) & 0x3ff) * (255/1023.0f),
+                                   ((value >>  6) & 0x3ff) * (255/1023.0f),
+                                   ((value >> 22) & 0x3ff) * (255/1023.0f),
+@@ -525,10 +529,11 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+         }
+         case kRGBA_10x6_SkColorType: {
+             uint64_t value = *this->addr64(x, y);
+-            return SkColor4f{((value >>  6) & 0x3ff) * (1/1023.0f),
+-                             ((value >> 22) & 0x3ff) * (1/1023.0f),
+-                             ((value >> 38) & 0x3ff) * (1/1023.0f),
+-                             ((value >> 54) & 0x3ff) * (1/1023.0f)};
++            const float r = ((value >>  6) & 0x3ff) * (1/1023.0f);
++            const float g = ((value >> 22) & 0x3ff) * (1/1023.0f);
++            const float b = ((value >> 38) & 0x3ff) * (1/1023.0f);
++            const float a = ((value >> 54) & 0x3ff) * (1/1023.0f);
++            return needsUnpremul ? SkPMColor4f{r, g, b, a}.unpremul() : SkColor4f{r, g, b, a};
+         }
+         case kR16G16B16A16_unorm_SkColorType: {
+             uint64_t value = *this->addr64(x, y);
+diff --git a/tests/BitmapGetColorTest.cpp b/tests/BitmapGetColorTest.cpp
+index ec3305947b7c3afaa8197fa3d4e29f3b28e9a107..8e07835c0f0841ed6e3dd77c28c586aeddcc985d 100644
+--- a/tests/BitmapGetColorTest.cpp
++++ b/tests/BitmapGetColorTest.cpp
+@@ -54,3 +54,34 @@ DEF_TEST(GetColor, reporter) {
+         REPORTER_ASSERT(reporter, c == gRec[i].fOutColor);
+     }
+ }
++
++DEF_TEST(GetColorPackedChannels, reporter) {
++    // All values are little-endian packed pixels. A single blue pixel detects R/B swaps.
++    struct Case {
++        SkColorType type;
++        SkAlphaType alpha;
++        uint64_t pixel;
++        SkColor expected;
++    };
++    constexpr uint64_t third = 341;
++    constexpr Case cases[] = {
++        {kRGBA_1010102_SkColorType, kPremul_SkAlphaType, (1u << 30) | (third << 20), 0x550000ff},
++        {kBGRA_1010102_SkColorType, kPremul_SkAlphaType, (1u << 30) | third, 0x550000ff},
++        {kRGBA_10x6_SkColorType, kPremul_SkAlphaType, (third << 54) | (third << 38), 0x550000ff},
++        {kRGBA_10x6_SkColorType, kUnpremul_SkAlphaType, (third << 54) | (third << 38), 0x55000055},
++        {kRGBA_10x6_SkColorType, kPremul_SkAlphaType, 0x003f003f003f003fULL, 0},
++        {kR16G16B16A16_unorm_SkColorType, kUnpremul_SkAlphaType, 0x5555ffff00000000ULL, 0x550000ff},
++        {kSRGBA_8888_SkColorType, kUnpremul_SkAlphaType, 0x55ff0000, 0x550000ff},
++    };
++    for (const auto& c : cases) {
++        SkBitmap bitmap;
++        SkImageInfo info = SkImageInfo::Make(1, 1, c.type, c.alpha);
++        uint32_t shortPixel = static_cast<uint32_t>(c.pixel);
++        uint64_t longPixel = c.pixel;
++        void* data = info.bytesPerPixel() == 4 ? static_cast<void*>(&shortPixel)
++                                               : static_cast<void*>(&longPixel);
++        REPORTER_ASSERT(reporter, bitmap.installPixels(info, data, info.minRowBytes()));
++        REPORTER_ASSERT(reporter, bitmap.getColor(0, 0) == c.expected);
++        REPORTER_ASSERT(reporter, bitmap.getColor4f(0, 0).toSkColor() == c.expected);
++    }
++}
